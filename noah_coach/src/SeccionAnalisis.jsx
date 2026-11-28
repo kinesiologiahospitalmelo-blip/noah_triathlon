@@ -455,14 +455,23 @@ export default function SeccionAnalisis({ atletaId }) {
   const [loading, setLoading] = useState(true)
   const [rango, setRango] = useState(1)
   const [recalc, setRecalc] = useState('idle')
+  const [recalcMsg, setRecalcMsg] = useState('')
 
   const recalcularHanna = () => {
     if (!atletaId || recalc === 'run') return
-    setRecalc('run')
+    setRecalc('run'); setRecalcMsg('')
     authFetch(`${API}/atletas/${atletaId}/recalcular_hanna`, { method: 'POST' })
-      .then(r => r.json())
-      .then(() => { setRecalc('done'); setTimeout(() => window.location.reload(), 500) })
-      .catch(() => setRecalc('idle'))
+      .then(r => r.json().catch(() => ({ ok: false, error: 'respuesta no-JSON' })))
+      .then(j => {
+        if (j && (j.ok === false || j.error)) {
+          setRecalc('err'); setRecalcMsg(String(j.error || 'error').slice(0, 220))
+        } else {
+          const n = j?.data?.recalculados ?? j?.recalculados
+          setRecalc('done'); setRecalcMsg(n != null ? `${n} días` : '')
+          setTimeout(() => window.location.reload(), 700)
+        }
+      })
+      .catch(() => { setRecalc('err'); setRecalcMsg('sin respuesta del servidor') })
   }
 
   useEffect(() => {
@@ -552,14 +561,23 @@ export default function SeccionAnalisis({ atletaId }) {
         @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`}</style>
 
       {/* Recalcular HANNA sobre todo el historial (ver el efecto de la lógica nueva) */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '0 4px 8px' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, padding: '0 4px 8px' }}>
+        {recalcMsg && (
+          <span style={{
+            fontFamily: F, fontSize: 10.5, fontWeight: 600,
+            color: recalc === 'err' ? '#C0392B' : NOAH.ink45,
+            maxWidth: 340, textAlign: 'right', lineHeight: 1.3,
+          }}>
+            {recalc === 'err' ? `Error: ${recalcMsg}` : recalcMsg}
+          </span>
+        )}
         <button onClick={recalcularHanna} disabled={recalc === 'run'} style={{
           display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 999,
-          border: `1px solid ${NOAH.border}`, background: NOAH.surface, cursor: recalc === 'run' ? 'default' : 'pointer',
+          border: `1px solid ${recalc === 'err' ? '#E2B4AE' : NOAH.border}`, background: NOAH.surface, cursor: recalc === 'run' ? 'default' : 'pointer',
           fontFamily: F, fontSize: 11, fontWeight: 600, color: NOAH.ink70,
         }}>
-          <Activity size={12} color={NOAH.salvia} strokeWidth={2.3} />
-          {recalc === 'run' ? 'Recalculando…' : recalc === 'done' ? 'Listo ✓' : 'Recalcular HANNA'}
+          <Activity size={12} color={recalc === 'err' ? '#C0392B' : NOAH.salvia} strokeWidth={2.3} />
+          {recalc === 'run' ? 'Recalculando…' : recalc === 'done' ? 'Listo ✓' : recalc === 'err' ? 'Reintentar' : 'Recalcular HANNA'}
         </button>
       </div>
 
