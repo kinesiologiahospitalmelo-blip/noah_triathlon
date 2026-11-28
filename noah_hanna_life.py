@@ -998,6 +998,11 @@ def calcular_y_guardar_hanna_life(
         ('hanna_veredicto','TEXT'),
         ('riesgo_enf_pct','REAL'),    ('riesgo_enf_nivel','TEXT'),
         ('riesgo_enf_fuente','TEXT'), ('bb_alerta_msg','TEXT'),
+        # Columnas de ENTRADA que el SELECT de abajo necesita: si en la base no
+        # existen (sync vieja), el SELECT crashea y el recálculo falla para TODOS.
+        # Las garantizamos acá para blindar el recálculo.
+        ('light_h','DOUBLE PRECISION'),  ('awake_h','DOUBLE PRECISION'),
+        ('body_battery','DOUBLE PRECISION'),
     ])
     conn.commit()
 
