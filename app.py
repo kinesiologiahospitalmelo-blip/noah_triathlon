@@ -5198,7 +5198,12 @@ def recalcular_hanna(atleta_id):
     conn = get_conn()
     try:
         from noah_hanna_life import calcular_y_guardar_hanna_life
-        n = calcular_y_guardar_hanna_life(conn, atleta_id, recalcular_todo=True)
+        # Por defecto, últimos 30 días (rápido, no corta por timeout en Vercel).
+        # ?dias=0 -> todo el historial.
+        try: dias = int(request.args.get('dias', 30))
+        except Exception: dias = 30
+        n = calcular_y_guardar_hanna_life(
+            conn, atleta_id, recalcular_todo=True, dias_limite=(dias or None))
         conn.close()
         return ok({'recalculados': n})
     except Exception as e:
@@ -5216,11 +5221,16 @@ def recalcular_hanna_todos():
     conn = get_conn()
     try:
         from noah_hanna_life import calcular_y_guardar_hanna_life
+        # Varios atletas en un solo request: acotamos a los últimos días para no
+        # cortar por timeout en Vercel. ?dias=0 -> todo el historial.
+        try: dias = int(request.args.get('dias', 21))
+        except Exception: dias = 21
         ids = [r[0] for r in conn.execute("SELECT id FROM atletas WHERE activo=1").fetchall()]
         total, detalle = 0, {}
         for aid in ids:
             try:
-                n = calcular_y_guardar_hanna_life(conn, aid, recalcular_todo=True)
+                n = calcular_y_guardar_hanna_life(
+                    conn, aid, recalcular_todo=True, dias_limite=(dias or None))
                 detalle[aid] = n; total += n
             except Exception as ex:
                 detalle[aid] = f'error: {ex}'

@@ -980,6 +980,7 @@ def calcular_y_guardar_hanna_life(
     atleta_id:        int,
     fecha:            str = None,
     recalcular_todo:  bool = False,
+    dias_limite:      int = None,
 ) -> int:
     fecha = fecha or str(date.today())
 
@@ -1063,9 +1064,23 @@ def calcular_y_guardar_hanna_life(
     fc30 = df_fc30['hr_reposo'].dropna().values
     fc_baseline_30d = float(fc30.mean()) if len(fc30) >= 5 else None
 
-    cond   = "atleta_id=%s" if recalcular_todo else \
-             "atleta_id=%s AND fecha<=%s AND hanna_life IS NULL"
-    params = [atleta_id] if recalcular_todo else [atleta_id, fecha]
+    if recalcular_todo:
+        # Recálculo manual: por defecto solo los últimos `dias_limite` días.
+        # Recorrer TODO el historial (cientos de filas × ida y vuelta a la base)
+        # excede el tiempo de la función en Vercel y corta la conexión
+        # ("sin respuesta del servidor"). Los últimos ~30 días alcanzan para
+        # limpiar fantasmas y aplicar la lógica nueva; el resto se corrige solo
+        # en las syncs. dias_limite=0/None -> todo el historial (uso offline).
+        if dias_limite:
+            desde = str(date.today() - timedelta(days=dias_limite))
+            cond   = "atleta_id=%s AND fecha>=%s"
+            params = [atleta_id, desde]
+        else:
+            cond   = "atleta_id=%s"
+            params = [atleta_id]
+    else:
+        cond   = "atleta_id=%s AND fecha<=%s AND hanna_life IS NULL"
+        params = [atleta_id, fecha]
 
     rows = conn.execute(f"""
         SELECT id, fecha, hrv_rmssd, hrv_estimado_valor, hrv_estimado,
