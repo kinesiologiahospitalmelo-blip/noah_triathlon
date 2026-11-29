@@ -777,6 +777,7 @@ class NOADatabase:
         with self._conn() as conn:
             row = conn.execute('''
             SELECT * FROM sleep_hrv WHERE atleta_id=%s
+            AND (sleep_h IS NOT NULL OR hrv_rmssd IS NOT NULL OR hrv_estimado_valor IS NOT NULL)
             ORDER BY fecha DESC LIMIT 1
             ''', (atleta_id,)).fetchone()
             return dict(row) if row else {}
@@ -834,19 +835,19 @@ class NOADatabase:
              restless_count, awake_count)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT (atleta_id, fecha) DO UPDATE SET
-                hrv_rmssd=EXCLUDED.hrv_rmssd, hrv_ratio=EXCLUDED.hrv_ratio,
-                hrv_flag=EXCLUDED.hrv_flag, hrv_baseline_7d=EXCLUDED.hrv_baseline_7d,
-                hrv_estimado=EXCLUDED.hrv_estimado, hrv_estimado_valor=EXCLUDED.hrv_estimado_valor,
-                sleep_h=EXCLUDED.sleep_h, deep_h=EXCLUDED.deep_h, rem_h=EXCLUDED.rem_h,
-                light_h=EXCLUDED.light_h, awake_h=EXCLUDED.awake_h,
-                sleep_score=EXCLUDED.sleep_score, recovery_score=EXCLUDED.recovery_score,
-                restful_score=EXCLUDED.restful_score, sleep_feedback=EXCLUDED.sleep_feedback,
-                stress_avg=EXCLUDED.stress_avg, sleep_stress=EXCLUDED.sleep_stress,
-                body_battery=EXCLUDED.body_battery, spo2=EXCLUDED.spo2,
-                hr_reposo=EXCLUDED.hr_reposo, fc_nocturna=EXCLUDED.fc_nocturna,
-                spo2_avg=EXCLUDED.spo2_avg, spo2_min=EXCLUDED.spo2_min,
-                resp_avg=EXCLUDED.resp_avg, resp_min=EXCLUDED.resp_min, resp_max=EXCLUDED.resp_max,
-                restless_count=EXCLUDED.restless_count, awake_count=EXCLUDED.awake_count
+                hrv_rmssd=COALESCE(EXCLUDED.hrv_rmssd, sleep_hrv.hrv_rmssd), hrv_ratio=COALESCE(EXCLUDED.hrv_ratio, sleep_hrv.hrv_ratio),
+                hrv_flag=COALESCE(EXCLUDED.hrv_flag, sleep_hrv.hrv_flag), hrv_baseline_7d=COALESCE(EXCLUDED.hrv_baseline_7d, sleep_hrv.hrv_baseline_7d),
+                hrv_estimado=COALESCE(EXCLUDED.hrv_estimado, sleep_hrv.hrv_estimado), hrv_estimado_valor=COALESCE(EXCLUDED.hrv_estimado_valor, sleep_hrv.hrv_estimado_valor),
+                sleep_h=COALESCE(EXCLUDED.sleep_h, sleep_hrv.sleep_h), deep_h=COALESCE(EXCLUDED.deep_h, sleep_hrv.deep_h), rem_h=COALESCE(EXCLUDED.rem_h, sleep_hrv.rem_h),
+                light_h=COALESCE(EXCLUDED.light_h, sleep_hrv.light_h), awake_h=COALESCE(EXCLUDED.awake_h, sleep_hrv.awake_h),
+                sleep_score=COALESCE(EXCLUDED.sleep_score, sleep_hrv.sleep_score), recovery_score=COALESCE(EXCLUDED.recovery_score, sleep_hrv.recovery_score),
+                restful_score=COALESCE(EXCLUDED.restful_score, sleep_hrv.restful_score), sleep_feedback=COALESCE(EXCLUDED.sleep_feedback, sleep_hrv.sleep_feedback),
+                stress_avg=COALESCE(EXCLUDED.stress_avg, sleep_hrv.stress_avg), sleep_stress=COALESCE(EXCLUDED.sleep_stress, sleep_hrv.sleep_stress),
+                body_battery=COALESCE(EXCLUDED.body_battery, sleep_hrv.body_battery), spo2=COALESCE(EXCLUDED.spo2, sleep_hrv.spo2),
+                hr_reposo=COALESCE(EXCLUDED.hr_reposo, sleep_hrv.hr_reposo), fc_nocturna=COALESCE(EXCLUDED.fc_nocturna, sleep_hrv.fc_nocturna),
+                spo2_avg=COALESCE(EXCLUDED.spo2_avg, sleep_hrv.spo2_avg), spo2_min=COALESCE(EXCLUDED.spo2_min, sleep_hrv.spo2_min),
+                resp_avg=COALESCE(EXCLUDED.resp_avg, sleep_hrv.resp_avg), resp_min=COALESCE(EXCLUDED.resp_min, sleep_hrv.resp_min), resp_max=COALESCE(EXCLUDED.resp_max, sleep_hrv.resp_max),
+                restless_count=COALESCE(EXCLUDED.restless_count, sleep_hrv.restless_count), awake_count=COALESCE(EXCLUDED.awake_count, sleep_hrv.awake_count)
             ''', (
                 atleta_id, fecha,
                 datos.get('hrv_rmssd'),

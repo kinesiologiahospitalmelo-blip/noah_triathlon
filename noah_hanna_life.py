@@ -1100,11 +1100,36 @@ def calcular_y_guardar_hanna_life(
          light, awake, bbatt) = row
         f = str(f)[:10]
 
-        # HRV del día: real > estimado > relleno por vecino cercano (último
-        # día con dato). Marcamos si vino rellenado para etiquetar la confianza.
+        # ── Gate de MADUREZ del día ────────────────────────────────────────
+        # La sync de la mañana crea la fila de HOY antes de que Garmin baje el
+        # sueño de anoche. Esa fila llega vacía (sin sueño, sin HRV). NO podemos
+        # calcular una lectura sobre un día fantasma: quedaría en verde, sin
+        # sueño ni REM, y le diría al atleta "entrená" sobre datos inexistentes.
+        # Un día solo madura cuando tiene señal REAL propia:
+        #   - sueño registrado (ancla del estado autonómico), o
+        #   - HRV medido (banda/reloj), o
+        #   - HRV estimado propio del atleta sin banda.
+        # Si no, dejamos hanna_life en NULL: get_hanna_hoy mostrará el último
+        # día COMPLETO (ayer) y, cuando más tarde baje el sueño, la próxima sync
+        # calcula hoy sola —sin recalcular a mano—.
+        tiene_sueno    = sleep is not None and float(sleep or 0) > 0
+        tiene_hrv_real = hrv_r is not None
+        tiene_hrv_est  = hrv_e is not None
+        if not (tiene_sueno or tiene_hrv_real or tiene_hrv_est):
+            # Si una corrida previa dejó una lectura FANTASMA guardada en este
+            # día vacío, la borramos (hanna_life=NULL) para que get_hanna_hoy
+            # deje de mostrarla y caiga al último día completo.
+            conn.execute(
+                "UPDATE sleep_hrv SET hanna_life=NULL WHERE id=%s AND hanna_life IS NOT NULL",
+                (rid,))
+            continue   # fila prematura/vacía: no inventamos lectura
+
+        # HRV del día: real > estimado > relleno por vecino cercano.
+        # El préstamo al vecino SOLO aplica a un día REAL (con sueño) al que le
+        # falta la lectura de HRV —nunca para rellenar un día sin datos—.
         hrv_val = hrv_r or hrv_e
         hrv_rellenado = False
-        if not hrv_val and historia_hrv:
+        if not hrv_val and tiene_sueno and historia_hrv:
             hrv_val = historia_hrv[-1]      # vecino temporal más cercano hacia atrás
             hrv_rellenado = True
         tsb = tsb_map.get(f)
@@ -1227,7 +1252,7 @@ def get_hanna_hoy(conn, atleta_id: int,
                centinela_nivel, centinela_msg, fc_reposo_delta, hrv_cv,
                impacto_carga, carga_estado, hanna_veredicto,
                riesgo_enf_pct, riesgo_enf_nivel, riesgo_enf_fuente, bb_alerta_msg,
-               deep_h, rem_h, light_h, awake_h
+               deep_h, rem_h, light_h, awake_h, fecha
         FROM sleep_hrv WHERE atleta_id=%s
         AND fecha <= %s AND hanna_life IS NOT NULL
         ORDER BY fecha DESC LIMIT 1
@@ -1277,6 +1302,7 @@ def get_hanna_hoy(conn, atleta_id: int,
         'rem_h':                row[31],
         'light_h':              row[32],
         'awake_h':              row[33],
+        'fecha':                str(row[34])[:10] if row[34] else None,
     }
 
 
