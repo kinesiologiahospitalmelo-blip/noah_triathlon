@@ -1,0 +1,57 @@
+name: Sync BIO mañana NOAH
+
+# Sincronizacion LIVIANA de biomarcadores durante la mañana argentina.
+#
+# Por que existe:
+#   El atleta se levanta y sincroniza el reloj a cualquier hora, y Garmin procesa
+#   el sueno/HRV recien 1-3 h despues. La sync pesada de las 09:00 ART muchas
+#   veces corre ANTES de que baje el sueno de esa noche -> el atleta no puede ver
+#   su HANNA/sueno/REM al despertar. Esta corrida liviana rellena ese hueco.
+#
+# Que hace cada corrida (modo bio, solo HOY):
+#   1) Baja biomarcadores del dia (HRV, sueno, body battery, estres).
+#   2) Reintenta los ultimos dias que sigan SIN sueno, solo para atletas que
+#      usan el reloj (logica dentro de sincronizar_garmin.py: COALESCE no pisa lo
+#      bueno, y si Garmin tira 429 corta y sigue en la proxima corrida).
+#   3) Recalcula HRV estimado + HANNA LIFE (post-proceso, corre siempre).
+#   Una vez que el sueno de un atleta ya bajo, las corridas siguientes casi no
+#   hacen nada para el (el reintento saltea los dias ya completos).
+#
+# Cada media hora entre 06:00 y 13:30 ART (ventana en que despiertan/sincronizan).
+
+on:
+  schedule:
+    # Horas UTC (Buenos Aires = UTC-3). 09:00-16:30 UTC = 06:00-13:30 ART.
+    - cron: '0,30 9-16 * * *'
+  workflow_dispatch: {}        # boton "Run workflow" para forzar una corrida
+
+# Que no se pisen dos corridas livianas (ni con la pesada de las 09:00)
+concurrency:
+  group: sync-garmin-bio-manana
+  cancel-in-progress: false
+
+jobs:
+  sync-bio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20         # tope duro: nunca se queda colgado
+    steps:
+      - name: Traer el codigo
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install garminconnect psycopg2-binary pandas numpy
+          if [ -f requirements.txt ]; then pip install -r requirements.txt || true; fi
+
+      - name: Sincronizar biomarcadores de hoy (todos los atletas)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          echo "Sync liviana de biomarcadores (modo bio, solo hoy + reintento de faltantes)"
+          python sincronizar_garmin.py --modo bio --dias 1
