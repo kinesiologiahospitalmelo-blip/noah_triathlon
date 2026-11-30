@@ -284,8 +284,12 @@ def calcular_estado_autonomico(
     scores = {}
     pesos_efectivos = {}
 
-    # ── HRV (peso base 40%) ───────────────────────────────────────────────────
-    if hrv_val and hrv_val > 0:
+    # ── HRV real (peso base 40%) ──────────────────────────────────────────────
+    # SOLO entra el HRV REAL de hoy. El estimado desde FC (piso ~10) NO se usa
+    # como HRV: clavaría el EA abajo. Cuando no hay HRV real, el ancla autonómica
+    # pasa a ser el body battery (abajo) —acuerdo explícito: "si no hay HRV real,
+    # usamos body battery"—.
+    if hrv_val and hrv_val > 0 and not hrv_es_estimado:
         if tiene_baseline and baseline.get('hrv_p10'):
             s = _score_por_percentiles(
                 hrv_val,
@@ -305,10 +309,6 @@ def calcular_estado_autonomico(
         else:
             s = 50.0
 
-        # Penalizar levemente si es estimado
-        if hrv_es_estimado:
-            s = s * 0.90 + 50.0 * 0.10
-
         # Ajuste por tendencia reciente (últimos 7 días)
         if len(historia_hrv) >= 7:
             x = np.arange(len(historia_hrv[-7:]), dtype=float)
@@ -323,28 +323,21 @@ def calcular_estado_autonomico(
                 elif slope < -0.5:
                     s = max(0.0, s - min(10.0, abs(slope) * 3))
 
-        if hrv_es_estimado:
-            # HRV ESTIMADO (sin reloj de noche): poco confiable y a veces clavado
-            # bajo. NO lo anclamos a la norma absoluta (hundiría el EA) y le bajamos
-            # el peso. El body battery entra como señal sustituta (abajo).
-            scores['hrv'] = round(s, 1)
-            scores['hrv_abs'] = None
-            pesos_efectivos['hrv'] = 0.18
-        else:
-            # HRV REAL: mezcla con norma absoluta edad/sexo (ELSA-Brasil / Nunan).
-            s_abs_hrv = _score_absoluto_hrv(hrv_val, norma)
-            s = _blend(s, s_abs_hrv)
-            scores['hrv'] = round(s, 1)
-            scores['hrv_abs'] = round(s_abs_hrv, 1) if s_abs_hrv is not None else None
-            pesos_efectivos['hrv'] = 0.40
+        # HRV REAL: mezcla con norma absoluta edad/sexo (ELSA-Brasil / Nunan).
+        s_abs_hrv = _score_absoluto_hrv(hrv_val, norma)
+        s = _blend(s, s_abs_hrv)
+        scores['hrv'] = round(s, 1)
+        scores['hrv_abs'] = round(s_abs_hrv, 1) if s_abs_hrv is not None else None
+        pesos_efectivos['hrv'] = 0.40
 
-    # ── Body Battery como SUSTITUTO del HRV cuando el HRV es estimado ──────────
-    # Garmin arma el body battery de forma más robusta que nuestro HRV estimado;
-    # solo entra al cálculo cuando NO hay HRV de reloj (así nunca hay doble conteo
-    # con un HRV real).
-    if hrv_es_estimado and body_battery is not None and 0 <= body_battery <= 100:
+    # ── Body Battery como ANCLA cuando NO hay HRV real de hoy ──────────────────
+    # Acuerdo explícito: sin HRV real, se usa el body battery (Garmin lo arma
+    # robusto), NO un HRV estimado que clava el EA. Toma el peso que tendría el
+    # HRV (0.40). Solo entra cuando NO hay HRV real → nunca hay doble conteo. Si
+    # tampoco hay body battery, el EA se arma con FC + sueño, sin inventar un HRV.
+    if 'hrv' not in scores and body_battery is not None and 0 <= body_battery <= 100:
         scores['body'] = round(float(body_battery), 1)
-        pesos_efectivos['body'] = 0.25
+        pesos_efectivos['body'] = 0.40
 
     # ── FC reposo (peso base 20%) ─────────────────────────────────────────────
     if fc_hoy and fc_hoy > 30:
@@ -725,6 +718,7 @@ def calcular_hanna_life(
     # Scores para el dashboard — valores reales, no scores
     scores_dashboard = {
         'hrv':       ea_result['scores'].get('hrv'),
+        'body':      ea_result['scores'].get('body'),   # ancla cuando no hay HRV real
         'fc':        ea_result['scores'].get('fc'),
         'stress':    ea_result['scores'].get('stress'),
         'sueno_dur': ea_result['scores'].get('sueno_dur'),
@@ -1109,6 +1103,20 @@ def calcular_y_guardar_hanna_life(
     # Calcular días sin entrenar por fecha
     fechas_entrenamiento = set(df_ses['fecha'].tolist())
 
+    # ── PERFIL del atleta (detección por DATOS, nunca por nombre) ──────────────
+    # ¿Es usuario de HRV real? Lo decide su historial: si tuvo lecturas reales de
+    # HRV (hrv_rmssd, no estimado) en el último mes, lo es. Garmin solo mide HRV
+    # mientras se duerme, así que esto equivale a "usa el reloj para dormir".
+    # Para un usuario de HRV, un día con SOLO el estimado (relleno ~fijo tipo 10)
+    # NO es un día válido: significa que su dato real todavía no llegó. En ese
+    # caso mostramos su último día REAL, no el placeholder. Para un atleta SIN
+    # banda, en cambio, el estimado es su modo normal y sí vale.
+    _rhrv = conn.execute(
+        "SELECT COUNT(*) FROM sleep_hrv WHERE atleta_id=%s "
+        "AND hrv_rmssd IS NOT NULL AND fecha >= %s",
+        (atleta_id, str(date.today() - timedelta(days=30)))).fetchone()
+    es_usuario_hrv = bool(_rhrv and _rhrv[0] and _rhrv[0] >= 3)
+
     updated = 0
     for row in rows:
         (rid, f, hrv_r, hrv_e, es_est, sleep, deep, rem, fc, stress, spo2,
@@ -1130,19 +1138,32 @@ def calcular_y_guardar_hanna_life(
         tiene_sueno    = sleep is not None and float(sleep or 0) > 0
         tiene_hrv_real = hrv_r is not None
         tiene_hrv_est  = hrv_e is not None
-        if not (tiene_sueno or tiene_hrv_real or tiene_hrv_est):
+        # Qué cuenta como "día maduro" depende del PERFIL (detectado por datos):
+        #  - Usuario de HRV real: exige sueño o HRV medido. Un día con solo el
+        #    estimado-placeholder NO vale: su dato real todavía no llegó, y
+        #    mostrar el 10 sería una lectura falsa. -> se saltea, muestra el
+        #    último día real.
+        #  - Atleta sin banda: el estimado es su modo normal y sí vale.
+        if es_usuario_hrv:
+            dia_maduro = tiene_sueno or tiene_hrv_real
+        else:
+            dia_maduro = tiene_sueno or tiene_hrv_real or tiene_hrv_est
+        if not dia_maduro:
             # Si una corrida previa dejó una lectura FANTASMA guardada en este
-            # día vacío, la borramos (hanna_life=NULL) para que get_hanna_hoy
-            # deje de mostrarla y caiga al último día completo.
+            # día (vacío, o solo estimado para un usuario de HRV), la borramos
+            # (hanna_life=NULL) para que get_hanna_hoy caiga al último día real.
             conn.execute(
                 "UPDATE sleep_hrv SET hanna_life=NULL WHERE id=%s AND hanna_life IS NOT NULL",
                 (rid,))
-            continue   # fila prematura/vacía: no inventamos lectura
+            continue   # día no maduro: no inventamos lectura
 
-        # HRV del día: real > estimado > relleno por vecino cercano.
-        # El préstamo al vecino SOLO aplica a un día REAL (con sueño) al que le
-        # falta la lectura de HRV —nunca para rellenar un día sin datos—.
-        hrv_val = hrv_r or hrv_e
+        # HRV del día según perfil:
+        #  - Usuario de HRV: SOLO lectura real; el estimado-placeholder (10) no
+        #    se usa. Si falta el real pero hay sueño, se rellena con su historial.
+        #  - Sin banda: real > estimado.
+        # El préstamo al vecino SOLO aplica a un día con sueño —nunca rellena un
+        # día sin datos—.
+        hrv_val = hrv_r if es_usuario_hrv else (hrv_r or hrv_e)
         hrv_rellenado = False
         if not hrv_val and tiene_sueno and historia_hrv:
             hrv_val = historia_hrv[-1]      # vecino temporal más cercano hacia atrás

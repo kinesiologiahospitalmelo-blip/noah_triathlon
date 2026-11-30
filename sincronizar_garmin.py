@@ -1543,6 +1543,46 @@ def main():
                     calcular_stress_intradiario(conn, atleta_id, fecha_iter)
                 except Exception as e: print(f'  FC intradiaria error: {e}')
 
+        # -- Retry de BIOMARCADORES incompletos (sueno/HRV) --------------------
+        # El atleta sincroniza el reloj a cualquier hora, asi que un dia puede
+        # quedar sin sueno/HRV cuando corre el sync. Reintentamos los ultimos
+        # dias que sigan incompletos hasta bajarlos. Solo para atletas que SI
+        # usan el reloj (tienen sueno/HRV real en el ultimo mes): si nunca tuvo,
+        # no se espera ese dato. COALESCE en agregar_sleep hace que esto solo
+        # RELLENE, nunca pise lo bueno. Si Garmin tira 429, corta y sigue en la
+        # proxima corrida.
+        if args.modo in ('todo', 'bio'):
+            try:
+                usa_reloj = conn.execute(
+                    "SELECT 1 FROM sleep_hrv WHERE atleta_id=%s "
+                    "AND (sleep_h IS NOT NULL OR hrv_rmssd IS NOT NULL) "
+                    "AND fecha >= CURRENT_DATE - INTERVAL '30 days' LIMIT 1",
+                    (atleta_id,)).fetchone()
+                if usa_reloj:
+                    incompletos = conn.execute(
+                        "SELECT to_char(d, 'YYYY-MM-DD') "
+                        "FROM generate_series(CURRENT_DATE - INTERVAL '4 days', "
+                        "CURRENT_DATE, INTERVAL '1 day') d "
+                        "WHERE NOT EXISTS (SELECT 1 FROM sleep_hrv s "
+                        "WHERE s.atleta_id=%s AND s.fecha=d::date "
+                        "AND s.sleep_h IS NOT NULL)",
+                        (atleta_id,)).fetchall()
+                    for rr in incompletos:
+                        fi = rr[0]
+                        if fi in fechas:
+                            continue   # ya lo bajamos recien en este run
+                        try:
+                            descargar_bio(client, fi, atleta_id, conn, db)
+                            print(f'  [BIO-RETRY] re-descargado {fi}')
+                        except Exception as _eb:
+                            _m = str(_eb)
+                            print(f'  [BIO-RETRY] {fi}: {_m[:80]}')
+                            if '429' in _m or 'too many' in _m.lower() or 'rate' in _m.lower():
+                                print('  [BIO-RETRY] rate-limit: corto, sigo en la proxima corrida.')
+                                break
+            except Exception as _ebr:
+                print(f'  [BIO-RETRY] {_ebr}')
+
         # Umbrales (LTHR run, pace umbral, FTP bike) -- una sola vez por
         # atleta, no por fecha (Garmin siempre da "el ultimo" valor).
         if args.modo in ('todo', 'perf'):
