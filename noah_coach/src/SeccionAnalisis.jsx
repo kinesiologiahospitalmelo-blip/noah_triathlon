@@ -456,6 +456,7 @@ export default function SeccionAnalisis({ atletaId }) {
   const [rango, setRango] = useState(1)
   const [recalc, setRecalc] = useState('idle')
   const [recalcMsg, setRecalcMsg] = useState('')
+  const [hrvHist, setHrvHist] = useState(null)
 
   const recalcularHanna = () => {
     if (!atletaId || recalc === 'run') return
@@ -481,7 +482,8 @@ export default function SeccionAnalisis({ atletaId }) {
       authFetch(`${API}/atletas/${atletaId}/estado`).then(r => r.json()).then(r => r.data || r).catch(() => null),
       authFetch(`${API}/atletas/${atletaId}/riesgo_lesion?dias=90`).then(r => r.json()).then(r => r.data).catch(() => null),
       authFetch(`${API}/atletas/${atletaId}/hanna_life?dias=90`).then(r => r.json()).then(r => r.data).catch(() => null),
-    ]).then(([e, ri, h]) => { setEstado(e); setRiesgo(ri); setHanna(h); setLoading(false) })
+      authFetch(`${API}/atletas/${atletaId}/hrv_historia?dias=60`).then(r => r.json()).then(r => r.data).catch(() => null),
+    ]).then(([e, ri, h, hv]) => { setEstado(e); setRiesgo(ri); setHanna(h); setHrvHist(hv); setLoading(false) })
   }, [atletaId])
 
   if (loading) return <div style={{ padding: 60, textAlign: 'center', fontFamily: F, fontSize: 12.5, color: NOAH.ink45 }}>Cargando análisis…</div>
@@ -507,7 +509,17 @@ export default function SeccionAnalisis({ atletaId }) {
     : null
   const hLife = e.hanna_life ?? hoy.hanna_life
   const hNivel = e.hanna_nivel ?? hoy.hanna_nivel
-  const hrvSerie = (hanna?.puntos || []).filter(p => p.hrv != null).slice(-dias).map((p, i) => ({ i, hrv: p.hrv }))
+  // HRV propio (endpoint hrv_historia): puntos diarios REALES + promedio 7d +
+  // banda normal personal (ln, Plews). La foto del día importa poco; lo que vale
+  // es si estás dentro de TU banda y cómo venís. Separado del HANNA a propósito:
+  // HRV está en ms y HANNA en 0-100, juntos confunden.
+  const hrvBanda  = hrvHist?.banda || null
+  const hrvFrase  = hrvHist?.frase || null
+  const hrvEstado = hrvHist?.estado_hoy || null   // normal / bajo / alto
+  const hrvPuntos = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-45)
+    .map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv_real, base: p.baseline_7d }))
+  const hrvNum = hrvPuntos.length ? hrvPuntos[hrvPuntos.length - 1].hrv : (hrv ?? null)
+  const hrvColor = hrvEstado === 'bajo' ? NOAH.coral : hrvEstado === 'alto' ? '#C98A1B' : NOAH.salvia
   // Riesgo de enfermedad UNIFICADO (viral + centinela) con fuente etiquetada.
   const enf = hoy.riesgo_enf_pct
   const enfFuente = hoy.riesgo_enf_fuente     // medido / estimado / no_evaluable
@@ -823,16 +835,34 @@ export default function SeccionAnalisis({ atletaId }) {
               <div style={{ height: '100%', width: `${Math.min(100, ((sl || 0) / 9) * 100)}%`, borderRadius: 6, background: colSL, transition: 'width .8s ease' }} />
             </div>
           </div>
-          {/* HRV — sparkline */}
-          <div style={{ ...surface({ padding: '13px 14px' }) }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 6 }}><HeartPulse size={12} color={NOAH.salvia} strokeWidth={2.2} /><span style={{ ...eyebrow, fontSize: 9.5 }}>HRV</span></div>
-            <div style={{ fontFamily: M, fontSize: 24, fontWeight: 700, color: NOAH.ink, letterSpacing: -0.5 }}>{hrv != null ? Math.round(hrv) : '—'}<span style={{ fontSize: 11, color: NOAH.ink45 }}> ms</span></div>
-            {hrvSerie.length > 1 && (
-              <ResponsiveContainer width="100%" height={30}>
-                <LineChart data={hrvSerie} margin={{ top: 6, right: 0, left: 0, bottom: 0 }}>
-                  <Line type="monotone" dataKey="hrv" stroke={NOAH.salvia} strokeWidth={1.8} dot={false} isAnimationActive />
+          {/* HRV — gráfico propio con banda normal + tendencia (separado del HANNA) */}
+          <div style={{ ...surface({ padding: '14px 15px', gridColumn: '1 / -1' }) }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}><HeartPulse size={12} color={hrvColor} strokeWidth={2.3} /><span style={{ ...eyebrow, fontSize: 9.5 }}>HRV · variabilidad cardíaca (rMSSD)</span></div>
+              <div style={{ fontFamily: M, fontSize: 24, fontWeight: 700, color: NOAH.ink, letterSpacing: -0.5 }}>{hrvNum != null ? Math.round(hrvNum) : '—'}<span style={{ fontSize: 11, color: NOAH.ink45 }}> ms</span></div>
+            </div>
+            {hrvFrase
+              ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{hrvFrase}</div>
+              : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Sin HRV de reloj suficiente para una base propia — el cuerpo se lee por body battery.</div>}
+            {hrvPuntos.length > 3 && (
+              <ResponsiveContainer width="100%" height={118}>
+                <LineChart data={hrvPuntos} margin={{ top: 8, right: 6, left: -18, bottom: 0 }}>
+                  <CartesianGrid vertical={false} stroke="rgba(41,45,41,0.06)" />
+                  {hrvBanda && <ReferenceArea y1={hrvBanda.low} y2={hrvBanda.high} fill={NOAH.salvia} fillOpacity={0.10} />}
+                  {hrvBanda && <ReferenceLine y={hrvBanda.centro} stroke={NOAH.salvia} strokeDasharray="4 3" strokeWidth={1} />}
+                  <XAxis dataKey="f" tick={{ fontSize: 8.5, fontFamily: M, fill: NOAH.ink45 }} interval="preserveStartEnd" minTickGap={28} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 8.5, fontFamily: M, fill: NOAH.ink45 }} width={34} axisLine={false} tickLine={false} domain={['dataMin - 4', 'dataMax + 4']} />
+                  <Tooltip contentStyle={{ fontFamily: M, fontSize: 10, borderRadius: 8, border: `1px solid ${NOAH.border}` }} />
+                  <Line type="monotone" dataKey="base" stroke={NOAH.ink45} strokeWidth={1.6} dot={false} name="prom. 7d" isAnimationActive={false} />
+                  <Line type="monotone" dataKey="hrv" stroke={hrvColor} strokeWidth={1.2} dot={{ r: 1.6, fill: hrvColor }} name="diario" isAnimationActive />
                 </LineChart>
               </ResponsiveContainer>
+            )}
+            {hrvBanda && (
+              <div style={{ display: 'flex', gap: 14, marginTop: 4, fontFamily: F, fontSize: 9, color: NOAH.ink45 }}>
+                <span><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: NOAH.salvia, opacity: 0.35, marginRight: 4, verticalAlign: 'middle' }} />tu rango normal {hrvBanda.low}–{hrvBanda.high} ms</span>
+                <span><span style={{ display: 'inline-block', width: 10, height: 2, background: NOAH.ink45, marginRight: 4, verticalAlign: 'middle' }} />promedio 7 días</span>
+              </div>
             )}
           </div>
           {/* TSB — divergente */}
