@@ -51,6 +51,20 @@ from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 from db_compat import asegurar_columnas as _asegurar_columnas_helper
 
+import os as _os
+# Zona horaria del proceso: Argentina. El sync corre en GitHub Actions (UTC);
+# sin esto, date.today() cambia de dia a las 21:00 de Argentina (medianoche
+# UTC) y se baja/consulta el dia equivocado -> 'no bajo el sueno/HRV de hoy'.
+# Fijar TZ hace que todas las llamadas naive a fecha usen hora argentina.
+# Apagar con NOAH_TZ_AR=0. (CURRENT_DATE de Postgres se alinea al conectar.)
+try:
+    if _os.environ.get('NOAH_TZ_AR', '1') != '0':
+        _os.environ['TZ'] = 'America/Argentina/Buenos_Aires'
+        import time as _time
+        _time.tzset()
+except Exception:
+    pass
+
 BASE_DIR = Path(__file__).parent
 sys.path.insert(0, str(BASE_DIR))
 
@@ -1482,6 +1496,12 @@ def main():
     from db_compat import ConexionCompat
     db   = NOADatabase(db_url)
     conn = ConexionCompat(psycopg2.connect(db_url, cursor_factory=psycopg2.extras.DictCursor))
+    # Alinear CURRENT_DATE/NOW() de Postgres con hora argentina (ver bloque TZ arriba).
+    try:
+        if _os.environ.get('NOAH_TZ_AR', '1') != '0':
+            conn.execute("SET TIME ZONE 'America/Argentina/Buenos_Aires'")
+    except Exception as _etz:
+        print(f'  [TZ] no se pudo fijar zona en la base: {_etz}')
     asegurar_columnas(conn)
 
     if args.config:

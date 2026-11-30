@@ -5076,11 +5076,42 @@ def get_hrv_historia(atleta_id):
                 'advertencia': pendiente < -1.0,
             }
 
+        # ── Banda normal personal (SOLO HRV real, escala ln tipo Plews 2013) ──
+        # La foto de un día sirve poco; lo que importa es si estás dentro de TU
+        # banda normal. Banda = media geométrica ± 1 DE del ln(rMSSD) real de las
+        # últimas ~45 lecturas. Un día suelto dentro de la banda = normal; salir
+        # por abajo = alerta. Se usa SOLO HRV real (el estimado no define base).
+        banda = None
+        estado_hoy = None
+        frase = None
+        reales = df[df['hrv_real'].notna()]['hrv_real'].astype(float)
+        reales = reales[reales > 0]
+        if len(reales) >= 10:
+            ln = np.log(reales.tail(45).values)
+            m, sd = float(np.mean(ln)), float(np.std(ln))
+            low    = round(float(np.exp(m - sd)))
+            high   = round(float(np.exp(m + sd)))
+            centro = round(float(np.exp(m)))
+            banda = {'low': low, 'high': high, 'centro': centro}
+            hv = float(reales.iloc[-1])            # último HRV real disponible
+            if   hv < low:  estado_hoy = 'bajo'
+            elif hv > high: estado_hoy = 'alto'
+            else:           estado_hoy = 'normal'
+            dir_txt = {'bajando': 'en descenso', 'subiendo': 'en ascenso',
+                       'estable': 'estable'}.get((tendencia or {}).get('direccion'), 'estable')
+            etiqueta = {'bajo':  'por debajo de tu rango normal',
+                        'alto':  'por encima de tu rango normal',
+                        'normal':'dentro de tu rango normal'}[estado_hoy]
+            frase = f"{hv:.0f} ms — {etiqueta} ({low:.0f}–{high:.0f}). Tendencia {dir_txt}."
+
         conn.close()
         return ok(_limpiar_nan({
             'puntos':   puntos,
             'riesgo_actual': riesgo_actual,
             'tendencia': tendencia,
+            'banda':     banda,
+            'estado_hoy': estado_hoy,
+            'frase':     frase,
             'n_puntos':  len(puntos),
         }))
     except Exception as e:
