@@ -1045,7 +1045,9 @@ def calcular_y_guardar_hanna_life(
         "WHERE atleta_id=%s ORDER BY fecha DESC LIMIT 30",
         conn, params=[atleta_id]
     )
-    df_hrv30['hrv'] = df_hrv30['hrv_rmssd'].combine_first(df_hrv30['hrv_estimado_valor'])
+    # HRV = SOLO hrv_rmssd (real). El baseline de HANNA se arma del real; si no
+    # hay, HANNA usa body battery, nunca un estimado de HRV.
+    df_hrv30['hrv'] = df_hrv30['hrv_rmssd']
     hrv30 = df_hrv30['hrv'].dropna().values
     baseline_30d = float(hrv30.mean()) if len(hrv30) >= 5 else None
 

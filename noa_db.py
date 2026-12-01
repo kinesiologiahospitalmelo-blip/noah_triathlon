@@ -1112,7 +1112,9 @@ class NOADatabase:
                 return None, None
             hrv_real = ultimo_sleep.get('hrv_rmssd')
             hrv_est  = ultimo_sleep.get('hrv_estimado_valor')
-            hrv_ms   = hrv_real if hrv_real else hrv_est
+            # HRV = SOLO el real de Garmin (hrv_rmssd). Si no hay, es None
+            # (se muestra '-'); nunca el estimado.
+            hrv_ms   = hrv_real
             es_est   = hrv_real is None and hrv_est is not None
             return hrv_ms, es_est
 

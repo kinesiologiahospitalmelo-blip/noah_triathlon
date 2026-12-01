@@ -525,7 +525,11 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
                         hrv_ratio = round(float(hrv_ms) / float(baseline), 3)
                         hrv_flag  = 'verde' if hrv_ratio >= 1.05 else 'amarillo' if hrv_ratio >= 0.95 else 'rojo'
             except Exception: pass
-        hrv_est      = resultado.get('hrv_rmssd_estimado')
+        # DESACTIVADO: ya no estimamos HRV desde la FC. Usamos SOLO el HRV
+        # que da Garmin (su propia medicion optica durante el sueno). Si
+        # Garmin no lo da, NO hay HRV (se muestra '-' y el cuerpo usa body
+        # battery). Nada de inventar un HRV desde la frecuencia cardiaca.
+        hrv_est      = None
         es_estimado  = (not hrv_ms) and bool(hrv_est)
         try:
             db.agregar_sleep(atleta_id, {

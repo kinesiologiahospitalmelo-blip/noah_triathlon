@@ -4999,7 +4999,9 @@ def get_hrv_historia(atleta_id):
             df[_c] = pd.to_numeric(df[_c], errors='coerce')
 
         # HRV efectivo: real si existe, estimado si no
-        df['hrv'] = df['hrv_real'].combine_first(df['hrv_est'])
+        # HRV = SOLO hrv_rmssd (el real de Garmin). NO se mezcla con el estimado:
+        # el gráfico, el baseline y la banda se calculan únicamente del real.
+        df['hrv'] = df['hrv_real']
         df_hrv = df[df['hrv'].notna()].copy()
 
         puntos = []
