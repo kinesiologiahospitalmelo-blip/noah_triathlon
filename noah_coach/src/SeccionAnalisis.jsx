@@ -512,7 +512,7 @@ function SeccionAnalisisInner({ atletaId }) {
       authFetch(`${API}/atletas/${atletaId}/estado`).then(r => r.json()).then(r => r.data || r).catch(() => null),
       authFetch(`${API}/atletas/${atletaId}/riesgo_lesion?dias=90`).then(r => r.json()).then(r => r.data).catch(() => null),
       authFetch(`${API}/atletas/${atletaId}/hanna_life?dias=90`).then(r => r.json()).then(r => r.data).catch(() => null),
-      authFetch(`${API}/atletas/${atletaId}/hrv_historia?dias=60`).then(r => r.json()).then(r => r.data).catch(() => null),
+      authFetch(`${API}/atletas/${atletaId}/hrv_historia?dias=90`).then(r => r.json()).then(r => r.data).catch(() => null),
     ]).then(([e, ri, h, hv]) => { setEstado(e); setRiesgo(ri); setHanna(h); setHrvHist(hv); setLoading(false) })
   }, [atletaId])
 
@@ -546,7 +546,8 @@ function SeccionAnalisisInner({ atletaId }) {
   const hrvBanda  = hrvHist?.banda || null
   const hrvFrase  = hrvHist?.frase || null
   const hrvEstado = hrvHist?.estado_hoy || null   // normal / bajo / alto
-  const hrvPuntos = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-45)
+  // HRV real diario (lo que baja del reloj). Línea de puntos + promedio 7 días.
+  const hrvPuntos = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-60)
     .map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv_real, base: p.baseline_7d }))
   const hrvNum = hrvPuntos.length ? hrvPuntos[hrvPuntos.length - 1].hrv : null
   const hrvColor = hrvEstado === 'bajo' ? NOAH.coral : hrvEstado === 'alto' ? '#C98A1B' : NOAH.salvia
@@ -873,8 +874,10 @@ function SeccionAnalisisInner({ atletaId }) {
             </div>
             {hrvFrase
               ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{hrvFrase}</div>
-              : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Sin HRV de reloj suficiente para una base propia — el cuerpo se lee por body battery.</div>}
-            {hrvPuntos.length > 3 && (() => {
+              : hrvNum != null
+                ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{Math.round(hrvNum)} ms registrados.</div>
+                : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Sin HRV de reloj — el cuerpo se lee por body battery.</div>}
+            {hrvPuntos.length >= 2 && (() => {
               // SVG hecho a mano (sin recharts): liviano y a prueba de mobile —
               // sin ResizeObserver, sin animación, no puede colgar ni quedarse sin
               // memoria. Muestra banda normal + línea diaria + promedio 7 días.
