@@ -4992,6 +4992,12 @@ def get_hrv_historia(atleta_id):
             'bb','stress','sleep','hr_reposo','es_estimado'
         ])
 
+        # Coacción a numérico: si algún valor vino como texto/basura en la base,
+        # se vuelve NaN en vez de romper un float() más abajo (que haría fallar
+        # TODO el endpoint y dejar el gráfico vacío para ese atleta).
+        for _c in ['hrv_real','hrv_est','hrv_ratio','bb','stress','sleep','hr_reposo']:
+            df[_c] = pd.to_numeric(df[_c], errors='coerce')
+
         # HRV efectivo: real si existe, estimado si no
         df['hrv'] = df['hrv_real'].combine_first(df['hrv_est'])
         df_hrv = df[df['hrv'].notna()].copy()
@@ -5009,39 +5015,42 @@ def get_hrv_historia(atleta_id):
             hrv_val = float(row['hrv'])
 
             # Riesgo de enfermedad (Flatt & Esco 2017 + Buchheit 2014)
+            # Blindado: un día con datos raros NO debe tumbar todo el historial
+            # (sería devolver error y dejar el gráfico vacío para ese atleta).
             riesgo_score = 0
             alertas = []
+            try:
+                if baseline_7d and baseline_7d > 0:
+                    ratio = hrv_val / baseline_7d
+                    if ratio < 0.85:
+                        riesgo_score += 40
+                        alertas.append('HRV muy por debajo del baseline (-15%)')
+                    elif ratio < 0.92:
+                        riesgo_score += 20
+                        alertas.append('HRV por debajo del baseline (-8%)')
 
-            if baseline_7d and baseline_7d > 0:
-                ratio = hrv_val / baseline_7d
-                if ratio < 0.85:
-                    riesgo_score += 40
-                    alertas.append('HRV muy por debajo del baseline (-15%)')
-                elif ratio < 0.92:
+                # Tendencia descendente 3 días consecutivos
+                try:
+                    pos = list(df_hrv.index).index(i)
+                    if pos >= 2:
+                        ultimos3 = df_hrv.iloc[pos-2:pos+1]['hrv'].values
+                        if len(ultimos3) == 3 and all(ultimos3[j] > ultimos3[j+1] for j in range(2)):
+                            riesgo_score += 25
+                            alertas.append('Tendencia descendente 3 días')
+                except Exception:
+                    pass
+
+                if row['bb'] is not None and float(row['bb']) < 30:
                     riesgo_score += 20
-                    alertas.append('HRV por debajo del baseline (-8%)')
-
-            # Tendencia descendente 3 días consecutivos
-            if i >= 2:
-                ultimos3 = df_hrv.iloc[max(0,list(df_hrv.index).index(i)-2):list(df_hrv.index).index(i)+1]['hrv'].values
-                if len(ultimos3) == 3 and all(ultimos3[j] > ultimos3[j+1] for j in range(2)):
-                    riesgo_score += 25
-                    alertas.append('Tendencia descendente 3 días')
-
-            # Body Battery muy baja
-            if row['bb'] and float(row['bb']) < 30:
-                riesgo_score += 20
-                alertas.append(f'Body Battery muy baja ({int(row["bb"])})')
-
-            # Stress alto
-            if row['stress'] and float(row['stress']) > 65:
-                riesgo_score += 15
-                alertas.append(f'Estrés elevado ({int(row["stress"])})')
-
-            # Sueño insuficiente
-            if row['sleep'] and float(row['sleep']) < 6:
-                riesgo_score += 15
-                alertas.append(f'Sueño insuficiente ({row["sleep"]:.1f}h)')
+                    alertas.append(f'Body Battery muy baja ({int(float(row["bb"]))})')
+                if row['stress'] is not None and float(row['stress']) > 65:
+                    riesgo_score += 15
+                    alertas.append(f'Estrés elevado ({int(float(row["stress"]))})')
+                if row['sleep'] is not None and float(row['sleep']) < 6:
+                    riesgo_score += 15
+                    alertas.append(f'Sueño insuficiente ({float(row["sleep"]):.1f}h)')
+            except Exception:
+                riesgo_score, alertas = 0, []
 
             riesgo_score = min(100, riesgo_score)
             nivel_riesgo = 'alto' if riesgo_score >= 60 else 'moderado' if riesgo_score >= 30 else 'bajo'
@@ -5066,15 +5075,20 @@ def get_hrv_historia(atleta_id):
 
         # Calcular pendiente de la tendencia reciente (área bajo la curva)
         tendencia = None
-        if len(df_hrv) >= 7:
-            ultimos = df_hrv.tail(7)['hrv'].values
-            coef = np.polyfit(range(len(ultimos)), ultimos, 1)
-            pendiente = float(coef[0])
-            tendencia = {
-                'pendiente':  round(pendiente, 3),
-                'direccion':  'bajando' if pendiente < -0.5 else 'subiendo' if pendiente > 0.5 else 'estable',
-                'advertencia': pendiente < -1.0,
-            }
+        try:
+            if len(df_hrv) >= 7:
+                ultimos = np.asarray(df_hrv.tail(7)['hrv'].values, dtype=float)
+                ultimos = ultimos[~np.isnan(ultimos)]
+                if len(ultimos) >= 2:
+                    coef = np.polyfit(range(len(ultimos)), ultimos, 1)
+                    pendiente = float(coef[0])
+                    tendencia = {
+                        'pendiente':  round(pendiente, 3),
+                        'direccion':  'bajando' if pendiente < -0.5 else 'subiendo' if pendiente > 0.5 else 'estable',
+                        'advertencia': pendiente < -1.0,
+                    }
+        except Exception:
+            tendencia = None
 
         # ── Banda normal personal (SOLO HRV real, escala ln tipo Plews 2013) ──
         # La foto de un día sirve poco; lo que importa es si estás dentro de TU
@@ -5084,25 +5098,37 @@ def get_hrv_historia(atleta_id):
         banda = None
         estado_hoy = None
         frase = None
-        reales = df[df['hrv_real'].notna()]['hrv_real'].astype(float)
-        reales = reales[reales > 0]
-        if len(reales) >= 10:
-            ln = np.log(reales.tail(45).values)
-            m, sd = float(np.mean(ln)), float(np.std(ln))
-            low    = round(float(np.exp(m - sd)))
-            high   = round(float(np.exp(m + sd)))
-            centro = round(float(np.exp(m)))
-            banda = {'low': low, 'high': high, 'centro': centro}
-            hv = float(reales.iloc[-1])            # último HRV real disponible
-            if   hv < low:  estado_hoy = 'bajo'
-            elif hv > high: estado_hoy = 'alto'
-            else:           estado_hoy = 'normal'
-            dir_txt = {'bajando': 'en descenso', 'subiendo': 'en ascenso',
-                       'estable': 'estable'}.get((tendencia or {}).get('direccion'), 'estable')
-            etiqueta = {'bajo':  'por debajo de tu rango normal',
-                        'alto':  'por encima de tu rango normal',
-                        'normal':'dentro de tu rango normal'}[estado_hoy]
-            frase = f"{hv:.0f} ms — {etiqueta} ({low:.0f}–{high:.0f}). Tendencia {dir_txt}."
+        try:
+            reales = df[df['hrv_real'].notna()]['hrv_real']
+            reales = pd.to_numeric(reales, errors='coerce').dropna()
+            reales = reales[reales > 0]
+            n_real = int(len(reales))
+            if n_real >= 1:
+                hv = float(reales.iloc[-1])            # último HRV real disponible
+                if n_real >= 5:
+                    # Suficientes días reales -> banda normal completa.
+                    ln = np.log(reales.tail(45).values.astype(float))
+                    m, sd = float(np.mean(ln)), float(np.std(ln))
+                    low    = round(float(np.exp(m - sd)))
+                    high   = round(float(np.exp(m + sd)))
+                    centro = round(float(np.exp(m)))
+                    banda = {'low': low, 'high': high, 'centro': centro}
+                    if   hv < low:  estado_hoy = 'bajo'
+                    elif hv > high: estado_hoy = 'alto'
+                    else:           estado_hoy = 'normal'
+                    dir_txt = {'bajando': 'en descenso', 'subiendo': 'en ascenso',
+                               'estable': 'estable'}.get((tendencia or {}).get('direccion'), 'estable')
+                    etiqueta = {'bajo':  'por debajo de tu rango normal',
+                                'alto':  'por encima de tu rango normal',
+                                'normal':'dentro de tu rango normal'}[estado_hoy]
+                    frase = f"{hv:.0f} ms — {etiqueta} ({low:.0f}–{high:.0f}). Tendencia {dir_txt}."
+                else:
+                    # Hay HRV real pero pocos días: mostramos el numero y vamos
+                    # juntando base. NUNCA decimos "no tiene HRV" si tiene lecturas.
+                    estado_hoy = 'normal'
+                    frase = f"{hv:.0f} ms — juntando días de HRV para definir tu rango normal ({n_real}/5)."
+        except Exception:
+            banda, estado_hoy, frase = None, None, None
 
         conn.close()
         return ok(_limpiar_nan({
