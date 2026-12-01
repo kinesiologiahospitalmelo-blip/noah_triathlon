@@ -547,14 +547,11 @@ function SeccionAnalisisInner({ atletaId }) {
   const hrvFrase  = hrvHist?.frase || null
   const hrvEstado = hrvHist?.estado_hoy || null   // normal / bajo / alto
   // HRV real diario (lo que baja del reloj). Línea de puntos + promedio 7 días.
-  // Graficamos el HRV GUARDADO (real si hay, estimado si no), igual que el número
-  // de arriba — así no hay contradicción "16 arriba / — en la tarjeta". La banda
-  // normal sigue saliendo solo del HRV real (backend).
-  const hrvP = (hrvHist?.puntos || []).filter(p => p.hrv != null).slice(-90)
-  const hrvPuntos = hrvP.map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv, base: p.baseline_7d }))
-  const hrvUlt = hrvP.length ? hrvP[hrvP.length - 1] : null
-  const hrvNum = hrvUlt ? hrvUlt.hrv : null
-  const hrvEstimadoHoy = hrvUlt ? !!hrvUlt.es_estimado : false
+  // SOLO HRV REAL del reloj (medido durante el sueño). Nunca mostramos el estimado
+  // desde FC como si fuera HRV. Si no hay real -> "—" y se explica por qué.
+  const hrvP = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-90)
+  const hrvPuntos = hrvP.map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv_real, base: p.baseline_7d }))
+  const hrvNum = hrvP.length ? hrvP[hrvP.length - 1].hrv_real : null
   const hrvColor = hrvEstado === 'bajo' ? NOAH.coral : hrvEstado === 'alto' ? '#C98A1B' : NOAH.salvia
   // Riesgo de enfermedad UNIFICADO (viral + centinela) con fuente etiquetada.
   const enf = hoy.riesgo_enf_pct
@@ -653,7 +650,7 @@ function SeccionAnalisisInner({ atletaId }) {
                   <span style={{ ...eyebrow, color: NOAH.salvia }}>HANNA Life</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 12px', marginTop: 10 }}>
-                  {[['Fitness · CTL', e.ctl != null ? Math.round(e.ctl) : '—'], ['Fatiga · ATL', e.atl != null ? Math.round(e.atl) : '—'], ['HRV', hrv != null ? `${Math.round(hrv)} ms` : '—'], ['Recovery', rc != null ? `${Math.round(rc)}/100` : '—']].map(([l, v]) => (
+                  {[['Fitness · CTL', e.ctl != null ? Math.round(e.ctl) : '—'], ['Fatiga · ATL', e.atl != null ? Math.round(e.atl) : '—'], ['HRV', (hrv != null && !e.hrv_es_estimado) ? `${Math.round(hrv)} ms` : '—'], ['Recovery', rc != null ? `${Math.round(rc)}/100` : '—']].map(([l, v]) => (
                     <div key={l}>
                       <div style={{ ...eyebrow, fontSize: 9.5 }}>{l}</div>
                       <div style={{ fontFamily: M, fontSize: 15, fontWeight: 600, color: NOAH.ink }}>{v}</div>
@@ -880,8 +877,8 @@ function SeccionAnalisisInner({ atletaId }) {
             {hrvFrase
               ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{hrvFrase}</div>
               : hrvNum != null
-                ? <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>{hrvEstimadoHoy ? 'Valor estimado desde la frecuencia cardíaca (el reloj no registró HRV estos días).' : 'Juntando días para definir tu rango normal.'}</div>
-                : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Sin datos de HRV todavía.</div>}
+                ? <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Juntando días para definir tu rango normal.</div>
+                : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>El reloj no registró HRV (Garmin lo mide durante el sueño, con "Estado de VFC" activado).</div>}
             {hrvPuntos.length >= 2 && (() => {
               // SVG hecho a mano (sin recharts): liviano y a prueba de mobile —
               // sin ResizeObserver, sin animación, no puede colgar ni quedarse sin
