@@ -15,6 +15,36 @@ import AlertasCard from './AlertasCard'
 import CalibracionHanna from './CalibracionHanna'
 // Foto editorial — importada desde src/assets (donde ya está subida en el repo).
 import heroImg from './assets/analisis_hero.jpg'
+
+// Red de seguridad: si algo crashea al dibujar Análisis (sobre todo en mobile),
+// en vez de dejar la pantalla en BLANCO muestra el error en texto. Así el coach
+// ve qué falló (y nos lo puede pasar) en lugar de perder toda la pantalla.
+class AnalisisBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { err: null } }
+  static getDerivedStateFromError(error) { return { err: error } }
+  componentDidCatch(error, info) { try { console.error('[Analisis crash]', error, info) } catch (_) {} }
+  render() {
+    if (this.state.err) {
+      const msg = (this.state.err && (this.state.err.message || String(this.state.err))) || 'error desconocido'
+      return (
+        <div style={{ padding: 20, fontFamily: FONT, color: '#5B534C' }}>
+          <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 8 }}>No se pudo cargar Análisis</div>
+          <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 12, color: '#9A8F86' }}>
+            Pasale esta línea a quien desarrolla para arreglarlo:
+          </div>
+          <div style={{ fontFamily: 'monospace', fontSize: 11, background: '#F4F1ED', border: '1px solid #E5DFD7', borderRadius: 8, padding: '10px 12px', color: '#B4453A', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
+            {msg}
+          </div>
+          <button onClick={() => window.location.reload()} style={{ marginTop: 14, padding: '9px 16px', borderRadius: 999, border: '1px solid #E5DFD7', background: '#fff', fontFamily: FONT, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Reintentar
+          </button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 function FotoHero() {
   return (
     <img src={heroImg} alt="Atleta NOAH"
@@ -448,7 +478,7 @@ function HannaPrediccion({ puntos, hoy, dias }) {
   )
 }
 
-export default function SeccionAnalisis({ atletaId }) {
+function SeccionAnalisisInner({ atletaId }) {
   const [estado, setEstado] = useState(null)
   const [riesgo, setRiesgo] = useState(null)
   const [hanna, setHanna] = useState(null)
@@ -891,5 +921,15 @@ export default function SeccionAnalisis({ atletaId }) {
         </div>
       </div>
     </div>
+  )
+}
+
+// Export envuelto en la red de seguridad: cualquier crash de render muestra el
+// error en texto en vez de pantalla blanca.
+export default function SeccionAnalisis(props) {
+  return (
+    <AnalisisBoundary>
+      <SeccionAnalisisInner {...props} />
+    </AnalisisBoundary>
   )
 }
