@@ -263,6 +263,7 @@ def calcular_estado_autonomico(
     historia_hrv: List[float],
     baseline:     Optional[dict],
     hrv_es_estimado: bool = False,
+    hrv_estimado_fuente: Optional[str] = None,   # 'nocturno' | 'diurno' | None
     edad:         Optional[float] = None,
     sexo:         Optional[str] = None,
     light_h:      Optional[float] = None,
@@ -330,12 +331,22 @@ def calcular_estado_autonomico(
         scores['hrv_abs'] = round(s_abs_hrv, 1) if s_abs_hrv is not None else None
         pesos_efectivos['hrv'] = 0.40
 
-    # ── Body Battery como ANCLA cuando NO hay HRV real de hoy ──────────────────
-    # Acuerdo explícito: sin HRV real, se usa el body battery (Garmin lo arma
-    # robusto), NO un HRV estimado que clava el EA. Toma el peso que tendría el
-    # HRV (0.40). Solo entra cuando NO hay HRV real → nunca hay doble conteo. Si
-    # tampoco hay body battery, el EA se arma con FC + sueño, sin inventar un HRV.
-    if 'hrv' not in scores and body_battery is not None and 0 <= body_battery <= 100:
+    # ── Sin HRV real: ancla autonómica ────────────────────────────────────────
+    # Si NO hay HRV real pero sí un HRV ESTIMADO, lo usamos JUNTO con el body
+    # battery (acuerdo: "estimado + body battery"), con CONFIANZA según la fuente:
+    #   nocturno (durmió con el reloj) → el estimado pesa la mitad
+    #   diurno   (no durmió con el reloj) → casi todo body battery; el estimado roza
+    # Body Battery ya lo deriva Garmin del HRV: es el ancla robusta y el estimado
+    # solo ajusta. Toma el peso del HRV (0.40). Solo entra si NO hubo HRV real →
+    # nunca hay doble conteo. El piso-10 del estimado viejo ya no existe.
+    if ('hrv' not in scores and hrv_es_estimado and hrv_val and hrv_val > 0
+            and body_battery is not None and 0 <= body_battery <= 100):
+        s_est = _score_absoluto_hrv(hrv_val, norma) or 50.0
+        w_est = 0.50 if hrv_estimado_fuente == 'nocturno' else 0.25
+        scores['body'] = round(float(_blend(s_est, round(float(body_battery), 1), w_est)), 1)
+        pesos_efectivos['body'] = 0.40
+    elif 'hrv' not in scores and body_battery is not None and 0 <= body_battery <= 100:
+        # Sin HRV real y sin estimado utilizable: body battery solo.
         scores['body'] = round(float(body_battery), 1)
         pesos_efectivos['body'] = 0.40
 
@@ -618,6 +629,7 @@ def calcular_hanna_life(
     historia_hrv:     Optional[List[float]] = None,
     dias_sin_entrenar: int = 0,
     hrv_es_estimado:  bool = False,
+    hrv_estimado_fuente: Optional[str] = None,
     baseline:         Optional[dict] = None,
     edad:             Optional[float] = None,
     sexo:             Optional[str] = None,
@@ -642,6 +654,7 @@ def calcular_hanna_life(
         historia_hrv=historia_hrv,
         baseline=baseline,
         hrv_es_estimado=hrv_es_estimado,
+        hrv_estimado_fuente=hrv_estimado_fuente,
         edad=edad,
         sexo=sexo,
         light_h=light_h,
@@ -1170,6 +1183,9 @@ def calcular_y_guardar_hanna_life(
         if not hrv_val and tiene_sueno and historia_hrv:
             hrv_val = historia_hrv[-1]      # vecino temporal más cercano hacia atrás
             hrv_rellenado = True
+        # Calidad del estimado: nocturno si durmió con el reloj (hay sueño),
+        # diurno si no. Define la confianza con que el estimado entra a HANNA.
+        hrv_est_fuente = 'nocturno' if tiene_sueno else 'diurno'
         tsb = tsb_map.get(f)
         ctl = ctl_map.get(f)
         atl = atl_map.get(f)
@@ -1200,6 +1216,7 @@ def calcular_y_guardar_hanna_life(
             historia_hrv=historia_hrv[-14:],
             dias_sin_entrenar=dias_sin,
             hrv_es_estimado=bool((es_est and not hrv_r) or hrv_rellenado),
+            hrv_estimado_fuente=hrv_est_fuente,
             baseline=baseline,
             edad=edad_at,
             sexo=sexo_at,

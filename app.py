@@ -4998,10 +4998,11 @@ def get_hrv_historia(atleta_id):
         for _c in ['hrv_real','hrv_est','hrv_ratio','bb','stress','sleep','hr_reposo']:
             df[_c] = pd.to_numeric(df[_c], errors='coerce')
 
-        # HRV efectivo: real si existe, estimado si no
-        # HRV = SOLO hrv_rmssd (el real de Garmin). NO se mezcla con el estimado:
-        # el gráfico, el baseline y la banda se calculan únicamente del real.
-        df['hrv'] = df['hrv_real']
+        # HRV efectivo para el gráfico: real si existe; si no, el estimado.
+        # Real y estimado se mandan TAMBIÉN por separado (hrv_real / hrv_est) para
+        # que el front los dibuje distinto y etiquetados. La BANDA normal personal
+        # se calcula más abajo SOLO con el real: el estimado no define tu rango.
+        df['hrv'] = df['hrv_real'].where(df['hrv_real'].notna(), df['hrv_est'])
         df_hrv = df[df['hrv'].notna()].copy()
 
         puntos = []
@@ -5062,7 +5063,9 @@ def get_hrv_historia(atleta_id):
                 'hrv':         round(hrv_val, 1),
                 'hrv_real':    float(row['hrv_real']) if row['hrv_real'] else None,
                 'hrv_est':     float(row['hrv_est']) if row['hrv_est'] else None,
-                'es_estimado': bool(row['es_estimado']),
+                'es_estimado': bool(pd.isna(row['hrv_real']) and pd.notna(row['hrv_est'])),
+                'fuente': ('real' if pd.notna(row['hrv_real'])
+                           else ('nocturno' if (pd.notna(row['sleep']) and float(row['sleep']) > 0) else 'diurno')),
                 'baseline_7d': round(baseline_7d, 1) if baseline_7d else None,
                 'baseline_30d':round(baseline_30d, 1) if baseline_30d else None,
                 'bb':          float(row['bb']) if row['bb'] else None,
@@ -5132,6 +5135,18 @@ def get_hrv_historia(atleta_id):
         except Exception:
             banda, estado_hoy, frase = None, None, None
 
+        # Aviso: si los últimos días son estimados DIURNOS (no durmió con el
+        # reloj), recomendamos dormir con él para tener HRV sin estimar. No se
+        # muestra para estimados nocturnos (ahí estimar es inevitable: el reloj
+        # no mide HRV aunque duerma con él).
+        recomendar_reloj = False
+        try:
+            ult = puntos[-7:]
+            diurnos = [p for p in ult if p.get('es_estimado') and p.get('fuente') == 'diurno']
+            recomendar_reloj = len(diurnos) >= 3
+        except Exception:
+            recomendar_reloj = False
+
         conn.close()
         return ok(_limpiar_nan({
             'puntos':   puntos,
@@ -5141,6 +5156,7 @@ def get_hrv_historia(atleta_id):
             'estado_hoy': estado_hoy,
             'frase':     frase,
             'n_puntos':  len(puntos),
+            'recomendar_reloj': recomendar_reloj,
         }))
     except Exception as e:
         conn.close()

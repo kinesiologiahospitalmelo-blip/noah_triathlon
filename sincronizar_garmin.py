@@ -394,13 +394,17 @@ def _guardar_streams(conn, atleta_id, sesion_id, garmin_id, samples):
 
 
 # ── Descargar biomarcadores ───────────────────────────────────────────────────
-def _rmssd_desde_fc(fc: float, stress: float = None) -> float:
+def _rmssd_desde_fc(fc: float, stress: float = None, body_battery: float = None) -> float:
     import math
     if not fc or fc <= 0: return None
     rmssd = math.exp(5.5 - 0.05 * fc)
     if stress is not None:
         f = 1.10 if stress < 15 else 1.05 if stress < 25 else 1.00 if stress < 40 else 0.90 if stress < 55 else 0.80
         rmssd *= f
+    if body_battery is not None and body_battery >= 0:
+        # Body Battery (0-100) ya lo deriva Garmin del HRV: segunda senal.
+        # Neutro en ~50; +/-10% en los extremos.
+        rmssd *= (0.90 + 0.20 * (min(100.0, float(body_battery)) / 100.0))
     return round(max(10, min(120, rmssd)), 1)
 
 
@@ -466,9 +470,6 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
             if resp_serie: resultado['resp_serie'] = resp_serie
             restless = sd.get('sleepMovement') or []
             resultado['restless_count'] = sum(1 for m in restless if (m.get('activityLevel') or 0) > 3) if restless else s.get('restlessMomentCount')
-            if resultado.get('fc_nocturna') and not resultado.get('hrv_rmssd'):
-                est = _rmssd_desde_fc(resultado['fc_nocturna'], resultado.get('sleep_stress'))
-                if est: resultado['hrv_rmssd_estimado'] = est
             print(f"    Sueño: {resultado.get('sleep_h')}h · REM: {resultado.get('rem_h')}h · Score: {resultado.get('sleep_score')}")
     except Exception as e: print(f'    Sueño: {e}')
 
@@ -497,9 +498,6 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
             if not rhr: rhr = (hr_data.get('allDayHR') or {}).get('restingHeartRate')
         resultado['hr_reposo'] = int(rhr) if rhr else None
         if resultado['hr_reposo']: print(f"    FC reposo: {resultado['hr_reposo']}bpm")
-        if resultado.get('hr_reposo') and not resultado.get('hrv_rmssd') and not resultado.get('fc_nocturna'):
-            est = _rmssd_desde_fc(resultado['hr_reposo'], resultado.get('sleep_stress'))
-            if est: resultado['hrv_rmssd_estimado'] = est
     except Exception as e: print(f'    FC reposo: {e}')
 
     # Stress
@@ -525,18 +523,24 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
                         hrv_ratio = round(float(hrv_ms) / float(baseline), 3)
                         hrv_flag  = 'verde' if hrv_ratio >= 1.05 else 'amarillo' if hrv_ratio >= 0.95 else 'rojo'
             except Exception: pass
-        # DESACTIVADO: ya no estimamos HRV desde la FC. Usamos SOLO el HRV
-        # que da Garmin (su propia medicion optica durante el sueno). Si
-        # Garmin no lo da, NO hay HRV (se muestra '-' y el cuerpo usa body
-        # battery). Nada de inventar un HRV desde la frecuencia cardiaca.
-        hrv_est      = None
+        # HRV estimado — SOLO si Garmin no dio HRV real. Dos calidades segun
+        # si durmio con el reloj (fc_nocturna = nocturno, buen proxy) o no
+        # (hr_reposo = diurno, proxy flojo). Real y estimado en columnas
+        # separadas; jamas se mezclan. El front los dibuja distinto.
+        hrv_est = None
+        if not hrv_ms:
+            _bb = resultado.get('body_battery')
+            if resultado.get('fc_nocturna'):
+                hrv_est = _rmssd_desde_fc(resultado['fc_nocturna'], resultado.get('sleep_stress'), _bb)
+            elif resultado.get('hr_reposo'):
+                hrv_est = _rmssd_desde_fc(resultado['hr_reposo'], resultado.get('stress_avg'), _bb)
         es_estimado  = (not hrv_ms) and bool(hrv_est)
         try:
             db.agregar_sleep(atleta_id, {
                 # hrv_rmssd = SOLO lectura REAL. El estimado va a su columna
                 # propia (hrv_estimado_valor) para no contaminar la serie real
-                # ni el baseline del riesgo viral. hanna_life ya hace
-                # combine_first(hrv_rmssd, hrv_estimado_valor).
+                # ni el baseline del riesgo viral ni la banda normal. El
+                # front y HANNA leen cada columna por separado, etiquetadas.
                 'fecha': fecha_str, 'hrv_rmssd': hrv_ms, 'hrv_ratio': hrv_ratio,
                 'hrv_estimado_valor': hrv_est if es_estimado else None,
                 'hrv_flag': hrv_flag, 'hrv_estimado': 1 if es_estimado else 0,
