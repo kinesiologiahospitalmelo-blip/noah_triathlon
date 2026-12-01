@@ -548,7 +548,7 @@ function SeccionAnalisisInner({ atletaId }) {
   const hrvEstado = hrvHist?.estado_hoy || null   // normal / bajo / alto
   const hrvPuntos = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-45)
     .map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv_real, base: p.baseline_7d }))
-  const hrvNum = hrvPuntos.length ? hrvPuntos[hrvPuntos.length - 1].hrv : (hrv ?? null)
+  const hrvNum = hrvPuntos.length ? hrvPuntos[hrvPuntos.length - 1].hrv : null
   const hrvColor = hrvEstado === 'bajo' ? NOAH.coral : hrvEstado === 'alto' ? '#C98A1B' : NOAH.salvia
   // Riesgo de enfermedad UNIFICADO (viral + centinela) con fuente etiquetada.
   const enf = hoy.riesgo_enf_pct
