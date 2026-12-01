@@ -549,9 +549,17 @@ function SeccionAnalisisInner({ atletaId }) {
   // HRV real diario (lo que baja del reloj). Línea de puntos + promedio 7 días.
   // SOLO HRV REAL del reloj (medido durante el sueño). Nunca mostramos el estimado
   // desde FC como si fuera HRV. Si no hay real -> "—" y se explica por qué.
-  const hrvP = (hrvHist?.puntos || []).filter(p => p.hrv_real != null).slice(-90)
-  const hrvPuntos = hrvP.map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv_real, base: p.baseline_7d }))
-  const hrvNum = hrvP.length ? hrvP[hrvP.length - 1].hrv_real : null
+  // HRV diario: real (línea sólida) + estimado (ámbar punteado). El estimado
+  // SOLO aparece cuando el reloj no da HRV real; va en su propia clave `est`
+  // para dibujarlo distinto y nunca confundirlo con el real.
+  const hrvP = (hrvHist?.puntos || []).filter(p => p.hrv != null).slice(-90)
+  const hrvPuntos = hrvP.map(p => ({ f: (p.fecha || '').slice(5), hrv: p.hrv, est: p.es_estimado ? p.hrv : null, base: p.baseline_7d }))
+  const hrvUlt = hrvP.length ? hrvP[hrvP.length - 1] : null
+  const hrvNum = hrvUlt ? hrvUlt.hrv : null
+  const hrvNumEst = hrvUlt ? !!hrvUlt.es_estimado : false
+  const hrvHayEst = hrvP.some(p => p.es_estimado)
+  const hrvRecom = !!hrvHist?.recomendar_reloj
+  const EST_COL = '#C98A1B'   // ámbar — HRV estimado, distinto del real
   const hrvColor = hrvEstado === 'bajo' ? NOAH.coral : hrvEstado === 'alto' ? '#C98A1B' : NOAH.salvia
   // Riesgo de enfermedad UNIFICADO (viral + centinela) con fuente etiquetada.
   const enf = hoy.riesgo_enf_pct
@@ -650,7 +658,7 @@ function SeccionAnalisisInner({ atletaId }) {
                   <span style={{ ...eyebrow, color: NOAH.salvia }}>HANNA Life</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px 12px', marginTop: 10 }}>
-                  {[['Fitness · CTL', e.ctl != null ? Math.round(e.ctl) : '—'], ['Fatiga · ATL', e.atl != null ? Math.round(e.atl) : '—'], ['HRV', (hrv != null && !e.hrv_es_estimado) ? `${Math.round(hrv)} ms` : '—'], ['Recovery', rc != null ? `${Math.round(rc)}/100` : '—']].map(([l, v]) => (
+                  {[['Fitness · CTL', e.ctl != null ? Math.round(e.ctl) : '—'], ['Fatiga · ATL', e.atl != null ? Math.round(e.atl) : '—'], ['HRV', hrv != null ? `${Math.round(hrv)} ms${e.hrv_es_estimado ? ' ~' : ''}` : '—'], ['Recovery', rc != null ? `${Math.round(rc)}/100` : '—']].map(([l, v]) => (
                     <div key={l}>
                       <div style={{ ...eyebrow, fontSize: 9.5 }}>{l}</div>
                       <div style={{ fontFamily: M, fontSize: 15, fontWeight: 600, color: NOAH.ink }}>{v}</div>
@@ -872,38 +880,37 @@ function SeccionAnalisisInner({ atletaId }) {
           <div style={{ ...surface({ padding: '14px 15px', gridColumn: '1 / -1' }) }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}><HeartPulse size={12} color={hrvColor} strokeWidth={2.3} /><span style={{ ...eyebrow, fontSize: 9.5 }}>HRV · variabilidad cardíaca (rMSSD)</span></div>
-              <div style={{ fontFamily: M, fontSize: 24, fontWeight: 700, color: NOAH.ink, letterSpacing: -0.5 }}>{hrvNum != null ? Math.round(hrvNum) : '—'}<span style={{ fontSize: 11, color: NOAH.ink45 }}> ms</span></div>
+              <div style={{ fontFamily: M, fontSize: 24, fontWeight: 700, color: hrvNumEst ? EST_COL : NOAH.ink, letterSpacing: -0.5 }}>{hrvNum != null ? Math.round(hrvNum) : '—'}<span style={{ fontSize: 11, color: NOAH.ink45 }}> ms</span>{hrvNumEst && <span style={{ fontSize: 9, fontFamily: M, fontWeight: 600, color: EST_COL, background: 'rgba(201,138,27,0.12)', padding: '2px 5px', borderRadius: 5, marginLeft: 6, verticalAlign: 'middle' }}>estimado</span>}</div>
             </div>
             {hrvFrase
               ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{hrvFrase}</div>
               : hrvNum != null
-                ? <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Juntando días para definir tu rango normal.</div>
+                ? (hrvNumEst
+                    ? <div style={{ fontFamily: F, fontSize: 10.5, color: EST_COL, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>HRV estimado — tu reloj no mide HRV; lo calculamos desde FC en reposo, estrés y body battery.{hrvRecom ? ' Dormí con el reloj para no estimar.' : ''}</div>
+                    : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Juntando días para definir tu rango normal.</div>)
                 : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>El reloj no registró HRV (Garmin lo mide durante el sueño, con "Estado de VFC" activado).</div>}
-            {hrvPuntos.length >= 2 && (() => {
-              // SVG hecho a mano (sin recharts): liviano y a prueba de mobile —
-              // sin ResizeObserver, sin animación, no puede colgar ni quedarse sin
-              // memoria. Muestra banda normal + línea diaria + promedio 7 días.
-              const W = 320, H = 108, padT = 8, padB = 8
-              const all = hrvPuntos.map(p => p.hrv).concat(hrvBanda ? [hrvBanda.low, hrvBanda.high] : [])
-              const lo = Math.min(...all) - 3, hi = Math.max(...all) + 3
-              const span = Math.max(1, hi - lo)
-              const yS = v => padT + (H - padT - padB) * (1 - (v - lo) / span)
-              const xS = i => hrvPuntos.length <= 1 ? W / 2 : (W * i) / (hrvPuntos.length - 1)
-              const daily = hrvPuntos.map((p, i) => `${xS(i).toFixed(1)},${yS(p.hrv).toFixed(1)}`).join(' ')
-              const avg = hrvPuntos.map((p, i) => p.base != null ? `${xS(i).toFixed(1)},${yS(p.base).toFixed(1)}` : null).filter(Boolean).join(' ')
-              return (
-                <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ display: 'block', marginTop: 6 }}>
-                  {hrvBanda && <rect x={0} y={yS(hrvBanda.high)} width={W} height={Math.max(1, yS(hrvBanda.low) - yS(hrvBanda.high))} fill={NOAH.salvia} opacity={0.12} />}
-                  {hrvBanda && <line x1={0} x2={W} y1={yS(hrvBanda.centro)} y2={yS(hrvBanda.centro)} stroke={NOAH.salvia} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
-                  <polyline points={daily} fill="none" stroke={hrvColor} strokeWidth={1} opacity={0.5} vectorEffect="non-scaling-stroke" />
-                  {avg && <polyline points={avg} fill="none" stroke={NOAH.ink45} strokeWidth={1.8} vectorEffect="non-scaling-stroke" />}
-                </svg>
-              )
-            })()}
-            {hrvBanda && (
-              <div style={{ display: 'flex', gap: 14, marginTop: 4, fontFamily: F, fontSize: 9, color: NOAH.ink45 }}>
-                <span><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: NOAH.salvia, opacity: 0.35, marginRight: 4, verticalAlign: 'middle' }} />tu rango normal {hrvBanda.low}–{hrvBanda.high} ms</span>
-                <span><span style={{ display: 'inline-block', width: 10, height: 2, background: NOAH.ink45, marginRight: 4, verticalAlign: 'middle' }} />promedio 7 días</span>
+            {hrvPuntos.length >= 2 && (
+              <ResponsiveContainer width="100%" height={152}>
+                <LineChart data={hrvPuntos} margin={{ top: 10, right: 8, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(41,45,41,0.06)" vertical={false} />
+                  {hrvBanda && <ReferenceArea y1={hrvBanda.low} y2={hrvBanda.high} fill={NOAH.salvia} fillOpacity={0.13} />}
+                  {hrvBanda && <ReferenceLine y={hrvBanda.centro} stroke={NOAH.salvia} strokeDasharray="4 3" strokeWidth={1} label={{ value: `base ${hrvBanda.centro}`, position: 'insideTopLeft', fill: NOAH.salvia, fontSize: 9, fontFamily: M }} />}
+                  <XAxis dataKey="f" tick={{ fill: NOAH.ink45, fontSize: 9, fontFamily: M }} interval="preserveStartEnd" minTickGap={34} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: NOAH.ink45, fontSize: 9, fontFamily: M }} axisLine={false} tickLine={false} width={36} domain={['dataMin - 5', 'dataMax + 5']} />
+                  <Tooltip contentStyle={tipTxt} labelStyle={{ color: NOAH.ink45 }} formatter={(v, n) => [`${Math.round(v)} ms`, n]} />
+                  <Line type="monotone" dataKey="hrv" stroke={hrvColor} strokeWidth={1.4} dot={{ r: 2, fill: hrvColor }} name="HRV" isAnimationActive={false} connectNulls={false} />
+                  {hrvHayEst && <Line type="monotone" dataKey="est" stroke={EST_COL} strokeWidth={1.4} strokeDasharray="4 3" dot={{ r: 2.2, fill: EST_COL }} name="HRV estimado" isAnimationActive={false} connectNulls={false} />}
+                  <Line type="monotone" dataKey="base" stroke={NOAH.grafito} strokeWidth={2.4} dot={false} name="Promedio 7 días" isAnimationActive={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
+            {hrvPuntos.length >= 2 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 6, flexWrap: 'wrap', fontFamily: F, fontSize: 9.5, color: NOAH.ink45 }}>
+                <span><span style={{ display: 'inline-block', width: 11, height: 3, borderRadius: 2, background: hrvColor, marginRight: 5, verticalAlign: 'middle' }} />HRV</span>
+                {hrvHayEst && <span><span style={{ display: 'inline-block', width: 11, height: 0, borderTop: `2px dashed ${EST_COL}`, marginRight: 5, verticalAlign: 'middle' }} />HRV estimado</span>}
+                <span><span style={{ display: 'inline-block', width: 11, height: 3, borderRadius: 2, background: NOAH.grafito, marginRight: 5, verticalAlign: 'middle' }} />promedio 7 días</span>
+                {hrvBanda && <span><span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: NOAH.salvia, opacity: 0.4, marginRight: 5, verticalAlign: 'middle' }} />rango normal {hrvBanda.low}–{hrvBanda.high} ms</span>}
+                <span style={{ marginLeft: 'auto', fontFamily: M }}>{hrvPuntos.length} días</span>
               </div>
             )}
           </div>
