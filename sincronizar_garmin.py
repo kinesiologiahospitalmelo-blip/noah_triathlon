@@ -424,6 +424,9 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
                 _rd = [r.get('hrvValue') for r in (hrv.get('hrvReadings') or []) if r.get('hrvValue')]
                 if _rd: v = round(sum(_rd) / len(_rd))
             if v: resultado['hrv_rmssd'] = v; print(f'    HRV: {v}ms')
+            else: print(f'    [HRV-DEBUG] sin valor usable | summary={str(summ)[:200]} | keys={list(hrv.keys())[:10]}')
+        else:
+            print('    [HRV-DEBUG] get_hrv_data devolvio None/vacio para esta fecha')
     except Exception as e: print(f'    HRV: {e}')
 
     # Sueño
@@ -453,7 +456,7 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
             resultado['resp_min']    = s.get('lowestRespirationValue')
             resultado['resp_max']    = s.get('highestRespirationValue')
             # Series nocturnas para HANNA_VFC
-            hr_serie = [x['value'] for x in sd.get('sleepHeartRate', []) if x.get('value', 0) > 0]
+            hr_serie = [x['value'] for x in sd.get('sleepHeartRate', []) if (x.get('value') or 0) > 0]
             if hr_serie: resultado['sleep_hr_serie'] = hr_serie
             stress_serie = [x['value'] for x in sd.get('sleepStress', []) if x.get('value') is not None]
             if stress_serie:
@@ -462,7 +465,7 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
             resp_serie = [x['respirationValue'] for x in sd.get('wellnessEpochRespirationDataDTOList', []) if x.get('respirationValue')]
             if resp_serie: resultado['resp_serie'] = resp_serie
             restless = sd.get('sleepMovement') or []
-            resultado['restless_count'] = sum(1 for m in restless if m.get('activityLevel', 0) > 3) if restless else s.get('restlessMomentCount')
+            resultado['restless_count'] = sum(1 for m in restless if (m.get('activityLevel') or 0) > 3) if restless else s.get('restlessMomentCount')
             if resultado.get('fc_nocturna') and not resultado.get('hrv_rmssd'):
                 est = _rmssd_desde_fc(resultado['fc_nocturna'], resultado.get('sleep_stress'))
                 if est: resultado['hrv_rmssd_estimado'] = est
