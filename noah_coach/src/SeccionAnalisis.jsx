@@ -844,20 +844,27 @@ export default function SeccionAnalisis({ atletaId }) {
             {hrvFrase
               ? <div style={{ fontFamily: F, fontSize: 11, color: hrvColor, fontWeight: 600, lineHeight: 1.35, marginBottom: 4 }}>{hrvFrase}</div>
               : <div style={{ fontFamily: F, fontSize: 10.5, color: NOAH.ink45, lineHeight: 1.35, marginBottom: 4 }}>Sin HRV de reloj suficiente para una base propia — el cuerpo se lee por body battery.</div>}
-            {hrvPuntos.length > 3 && (
-              <ResponsiveContainer width="100%" height={118}>
-                <LineChart data={hrvPuntos} margin={{ top: 8, right: 6, left: -18, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="rgba(41,45,41,0.06)" />
-                  {hrvBanda && <ReferenceArea y1={hrvBanda.low} y2={hrvBanda.high} fill={NOAH.salvia} fillOpacity={0.10} />}
-                  {hrvBanda && <ReferenceLine y={hrvBanda.centro} stroke={NOAH.salvia} strokeDasharray="4 3" strokeWidth={1} />}
-                  <XAxis dataKey="f" tick={{ fontSize: 8.5, fontFamily: M, fill: NOAH.ink45 }} interval="preserveStartEnd" minTickGap={28} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 8.5, fontFamily: M, fill: NOAH.ink45 }} width={34} axisLine={false} tickLine={false} domain={['dataMin - 4', 'dataMax + 4']} />
-                  <Tooltip contentStyle={{ fontFamily: M, fontSize: 10, borderRadius: 8, border: `1px solid ${NOAH.border}` }} />
-                  <Line type="monotone" dataKey="base" stroke={NOAH.ink45} strokeWidth={1.6} dot={false} name="prom. 7d" isAnimationActive={false} />
-                  <Line type="monotone" dataKey="hrv" stroke={hrvColor} strokeWidth={1.2} dot={{ r: 1.6, fill: hrvColor }} name="diario" isAnimationActive />
-                </LineChart>
-              </ResponsiveContainer>
-            )}
+            {hrvPuntos.length > 3 && (() => {
+              // SVG hecho a mano (sin recharts): liviano y a prueba de mobile —
+              // sin ResizeObserver, sin animación, no puede colgar ni quedarse sin
+              // memoria. Muestra banda normal + línea diaria + promedio 7 días.
+              const W = 320, H = 108, padT = 8, padB = 8
+              const all = hrvPuntos.map(p => p.hrv).concat(hrvBanda ? [hrvBanda.low, hrvBanda.high] : [])
+              const lo = Math.min(...all) - 3, hi = Math.max(...all) + 3
+              const span = Math.max(1, hi - lo)
+              const yS = v => padT + (H - padT - padB) * (1 - (v - lo) / span)
+              const xS = i => hrvPuntos.length <= 1 ? W / 2 : (W * i) / (hrvPuntos.length - 1)
+              const daily = hrvPuntos.map((p, i) => `${xS(i).toFixed(1)},${yS(p.hrv).toFixed(1)}`).join(' ')
+              const avg = hrvPuntos.map((p, i) => p.base != null ? `${xS(i).toFixed(1)},${yS(p.base).toFixed(1)}` : null).filter(Boolean).join(' ')
+              return (
+                <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" style={{ display: 'block', marginTop: 6 }}>
+                  {hrvBanda && <rect x={0} y={yS(hrvBanda.high)} width={W} height={Math.max(1, yS(hrvBanda.low) - yS(hrvBanda.high))} fill={NOAH.salvia} opacity={0.12} />}
+                  {hrvBanda && <line x1={0} x2={W} y1={yS(hrvBanda.centro)} y2={yS(hrvBanda.centro)} stroke={NOAH.salvia} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
+                  <polyline points={daily} fill="none" stroke={hrvColor} strokeWidth={1} opacity={0.5} vectorEffect="non-scaling-stroke" />
+                  {avg && <polyline points={avg} fill="none" stroke={NOAH.ink45} strokeWidth={1.8} vectorEffect="non-scaling-stroke" />}
+                </svg>
+              )
+            })()}
             {hrvBanda && (
               <div style={{ display: 'flex', gap: 14, marginTop: 4, fontFamily: F, fontSize: 9, color: NOAH.ink45 }}>
                 <span><span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: NOAH.salvia, opacity: 0.35, marginRight: 4, verticalAlign: 'middle' }} />tu rango normal {hrvBanda.low}–{hrvBanda.high} ms</span>
