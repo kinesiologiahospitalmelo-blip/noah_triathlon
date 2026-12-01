@@ -413,7 +413,16 @@ def descargar_bio(client, fecha_str: str, atleta_id: int,
         hrv = client.get_hrv_data(fecha_str)
         if hrv:
             summ = hrv.get('hrvSummary') or {}
-            v = summ.get('lastNight') or summ.get('weeklyAvg') or hrv.get('lastNight')
+            # Campo correcto de Garmin: 'lastNightAvg' (rMSSD promedio de la
+            # noche). Antes se leia 'lastNight' (clave equivocada) y caia al
+            # promedio semanal o a nada -> muchos atletas quedaban SIN HRV real
+            # y se iban al estimado. Probamos varias claves y, de ultimo
+            # recurso, promediamos las lecturas crudas de la noche.
+            v = (summ.get('lastNightAvg') or summ.get('lastNight')
+                 or hrv.get('lastNightAvg') or summ.get('weeklyAvg'))
+            if not v:
+                _rd = [r.get('hrvValue') for r in (hrv.get('hrvReadings') or []) if r.get('hrvValue')]
+                if _rd: v = round(sum(_rd) / len(_rd))
             if v: resultado['hrv_rmssd'] = v; print(f'    HRV: {v}ms')
     except Exception as e: print(f'    HRV: {e}')
 
