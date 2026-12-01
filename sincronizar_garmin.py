@@ -1278,8 +1278,23 @@ def descargar_performance(client, fecha_str: str, atleta_id: int,
     try:
         ts = client.get_training_status(fecha_str)
         if ts:
-            resultado['vo2max']          = ts.get('mostRecentVO2Max')
-            resultado['training_status'] = (ts.get('mostRecentTrainingStatus') or {}).get('trainingStatusKey') or ts.get('mostRecentTrainingStatus')
+            # VO2max de Garmin viene como DICT {'generic':{'vo2MaxValue':..}}.
+            # Hay que sacar el numero, si no psycopg2 revienta ('can't adapt dict').
+            _v2 = ts.get('mostRecentVO2Max')
+            if isinstance(_v2, dict):
+                _g = _v2.get('generic') or {}; _c = _v2.get('cycling') or {}
+                _v2 = (_g.get('vo2MaxPreciseValue') or _g.get('vo2MaxValue')
+                       or _c.get('vo2MaxPreciseValue') or _c.get('vo2MaxValue'))
+            resultado['vo2max'] = _v2
+            _tsv = ts.get('mostRecentTrainingStatus')
+            if isinstance(_tsv, dict):
+                _k = _tsv.get('trainingStatusKey')
+                if _k is None:
+                    _lt = _tsv.get('latestTrainingStatusData') or {}
+                    _fi = next(iter(_lt.values()), {}) if isinstance(_lt, dict) else {}
+                    _k = _fi.get('trainingStatusFeedbackPhrase') or _fi.get('trainingStatus')
+                _tsv = _k
+            resultado['training_status'] = _tsv if not isinstance(_tsv, (dict, list)) else None
             lb = ts.get('mostRecentTrainingLoadBalance') or {}
             resultado['load_balance']    = lb.get('loadBalanceMetricKey') or lb.get('balanceKey')
             resultado['acute_load']      = lb.get('acuteLoad')
@@ -1317,6 +1332,11 @@ def descargar_performance(client, fecha_str: str, atleta_id: int,
             resultado['spo2_min'] = spo2.get('lowestSpO2') or spo2.get('minSpo2')
     except Exception as e: print(f'    SPO2: {e}')
 
+    # Red de seguridad: ningun dict/list debe llegar a la base (revienta la
+    # transaccion con 'can't adapt type dict' y tumba todo lo que sigue).
+    for _k in list(resultado.keys()):
+        if isinstance(resultado[_k], (dict, list)):
+            resultado[_k] = None
     # Guardar en DB
     if any(v is not None for v in resultado.values()):
         try:
@@ -1348,7 +1368,10 @@ def descargar_performance(client, fecha_str: str, atleta_id: int,
             ))
             conn.commit()
             print('    [OK] Performance guardado')
-        except Exception as e: print(f'    Error performance DB: {e}')
+        except Exception as e:
+            print(f'    Error performance DB: {e}')
+            try: conn.rollback()   # limpia la transaccion para lo que sigue
+            except Exception: pass
 
 
 def descargar_umbrales(client, atleta_id: int, conn):
@@ -1582,41 +1605,50 @@ def main():
         # proxima corrida.
         if args.modo in ('todo', 'bio'):
             try:
+                # fecha es TEXTO 'YYYY-MM-DD' -> comparar como texto (ISO = cronologico),
+                # NO contra CURRENT_DATE (daba 'operator does not exist: text >= timestamp'
+                # y abortaba la transaccion, matando el recalculo de HANNA).
+                _cut30 = (date.today() - timedelta(days=30)).isoformat()
                 usa_reloj = conn.execute(
                     "SELECT 1 FROM sleep_hrv WHERE atleta_id=%s "
                     "AND (sleep_h IS NOT NULL OR hrv_rmssd IS NOT NULL) "
-                    "AND fecha >= CURRENT_DATE - INTERVAL '30 days' LIMIT 1",
-                    (atleta_id,)).fetchone()
+                    "AND fecha >= %s LIMIT 1",
+                    (atleta_id, _cut30)).fetchone()
                 if usa_reloj:
-                    incompletos = conn.execute(
-                        "SELECT to_char(d, 'YYYY-MM-DD') "
-                        "FROM generate_series(CURRENT_DATE - INTERVAL '4 days', "
-                        "CURRENT_DATE, INTERVAL '1 day') d "
-                        "WHERE NOT EXISTS (SELECT 1 FROM sleep_hrv s "
-                        "WHERE s.atleta_id=%s AND s.fecha=d::date "
-                        "AND s.sleep_h IS NOT NULL)",
-                        (atleta_id,)).fetchall()
-                    for rr in incompletos:
-                        fi = rr[0]
+                    _ventana = [(date.today() - timedelta(days=k)).isoformat() for k in range(5)]
+                    for fi in _ventana:
                         if fi in fechas:
                             continue   # ya lo bajamos recien en este run
+                        _tiene = conn.execute(
+                            "SELECT 1 FROM sleep_hrv WHERE atleta_id=%s AND fecha=%s "
+                            "AND sleep_h IS NOT NULL LIMIT 1",
+                            (atleta_id, fi)).fetchone()
+                        if _tiene:
+                            continue   # ese dia ya tiene sueno
                         try:
                             descargar_bio(client, fi, atleta_id, conn, db)
                             print(f'  [BIO-RETRY] re-descargado {fi}')
                         except Exception as _eb:
                             _m = str(_eb)
                             print(f'  [BIO-RETRY] {fi}: {_m[:80]}')
+                            try: conn.rollback()
+                            except Exception: pass
                             if '429' in _m or 'too many' in _m.lower() or 'rate' in _m.lower():
                                 print('  [BIO-RETRY] rate-limit: corto, sigo en la proxima corrida.')
                                 break
             except Exception as _ebr:
                 print(f'  [BIO-RETRY] {_ebr}')
+                try: conn.rollback()
+                except Exception: pass
 
         # Umbrales (LTHR run, pace umbral, FTP bike) -- una sola vez por
         # atleta, no por fecha (Garmin siempre da "el ultimo" valor).
         if args.modo in ('todo', 'perf'):
             try: descargar_umbrales(client, atleta_id, conn)
-            except Exception as e: print(f'  Umbrales error: {e}')
+            except Exception as e:
+                print(f'  Umbrales error: {e}')
+                try: conn.rollback()
+                except Exception: pass
 
             # Calculo propio desde el historial (solo corre si pasaron
             # 21+ dias desde el ultimo calculo, ver dentro de la funcion)
@@ -1624,7 +1656,10 @@ def main():
             try:
                 db.calcular_umbral_desde_historial(atleta_id)
                 db.actualizar_umbral_final(atleta_id)
-            except Exception as e: print(f'  Umbral historial error: {e}')
+            except Exception as e:
+                print(f'  Umbral historial error: {e}')
+                try: conn.rollback()
+                except Exception: pass
 
         # Post-proceso
         for modulo, fn in [
@@ -1637,12 +1672,20 @@ def main():
                 mod = importlib.import_module(modulo)
                 n = getattr(mod, fn[0])(*fn[1])
                 if n > 0: print(f'  [{modulo}] {n} días calculados')
-            except Exception as e: print(f'  [{modulo}] {e}')
+            except Exception as e:
+                print(f'  [{modulo}] {e}')
+                try: conn.rollback()
+                except Exception: pass
 
-        conn.execute('UPDATE atletas SET ultima_sync=%s WHERE id=%s', (datetime.now().isoformat(), atleta_id))
-        conn.execute('INSERT INTO sync_log (atleta_id, fecha, modo, status, detalle) VALUES (%s,%s,%s,%s,%s)',
-                     (atleta_id, fecha, args.modo, 'ok' if exito else 'parcial', ''))
-        conn.commit()
+        try:
+            conn.execute('UPDATE atletas SET ultima_sync=%s WHERE id=%s', (datetime.now().isoformat(), atleta_id))
+            conn.execute('INSERT INTO sync_log (atleta_id, fecha, modo, status, detalle) VALUES (%s,%s,%s,%s,%s)',
+                         (atleta_id, fecha, args.modo, 'ok' if exito else 'parcial', ''))
+            conn.commit()
+        except Exception as _efin:
+            print(f'  [cierre atleta] {_efin}')
+            try: conn.rollback()
+            except Exception: pass
 
     conn.close()
     print('\n' + '=' * 60)
