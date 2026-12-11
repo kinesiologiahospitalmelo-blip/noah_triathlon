@@ -47,12 +47,7 @@ except ImportError:
 
 TIMEOUT_SEG          = 120   # tope por dia individual (antes era por atleta entero)
 MAX_DETALLE          = 3000  # no guardar logs gigantes en sync_log.detalle
-# BOTON = rapido: bajamos solo los dias recientes (hoy + atrasados cortos), con
-# TODO (incluye streams/potencia) para que el atleta vea su actividad completa en
-# minutos. El historial mas viejo y lo que falte lo completa el sync PESADO 3x/dia
-# (workflow sync_garmin_pesado.yml). Antes esto era 21 -> por eso un atleta
-# atrasado dejaba el boton corriendo 30 min.
-MAX_DIAS_BACKFILL    = 5     # tope del BOTON: dias recientes nomas (el 3x/dia hace el resto)
+MAX_DIAS_BACKFILL    = 7     # tope de seguridad: nunca bajar mas de N dias por corrida
 PAUSA_ENTRE_FECHAS_S = 3     # pausa entre cada dia, para no gatillar el rate-limit de Garmin
 
 
@@ -91,13 +86,19 @@ def calcular_fechas_faltantes(conn, atleta_id, max_dias=MAX_DIAS_BACKFILL):
     el bio quedo atrasado 3 dias, igualmente bajamos esos 3 dias.
     """
     cur = conn.cursor()
-    cur.execute("SELECT MAX(fecha) FROM sesiones WHERE atleta_id=%s", (atleta_id,))
+    hoy     = date.today()
+    hoy_str = hoy.isoformat()
+
+    # El ancla del backfill mira SOLO lo anterior a hoy. Asi, como bajamos hoy
+    # primero (abajo), descargar hoy NO colapsa la deteccion de huecos viejos:
+    # si un 429 corta la corrida, la proxima vuelve a detectar y bajar esos dias
+    # anteriores. El seguro de no perder entrenamientos queda intacto.
+    cur.execute("SELECT MAX(fecha) FROM sesiones  WHERE atleta_id=%s AND fecha < %s", (atleta_id, hoy_str))
     max_ses = cur.fetchone()[0]
-    cur.execute("SELECT MAX(fecha) FROM sleep_hrv WHERE atleta_id=%s", (atleta_id,))
+    cur.execute("SELECT MAX(fecha) FROM sleep_hrv WHERE atleta_id=%s AND fecha < %s", (atleta_id, hoy_str))
     max_bio = cur.fetchone()[0]
 
     candidatos = [f[:10] for f in (max_ses, max_bio) if f]
-    hoy = date.today()
 
     if not candidatos:
         # Nunca sincronizo nada -- limitamos a max_dias para no intentar
@@ -107,9 +108,15 @@ def calcular_fechas_faltantes(conn, atleta_id, max_dias=MAX_DIAS_BACKFILL):
         ultimo = date.fromisoformat(min(candidatos))
 
     dias_atras = (hoy - ultimo).days
-    dias_atras = max(1, min(dias_atras, max_dias))  # minimo "hoy", tope de seguridad
+    dias_atras = max(1, min(dias_atras, max_dias))  # tope de seguridad
 
-    return [(hoy - timedelta(days=i)).isoformat() for i in range(dias_atras - 1, -1, -1)]
+    # HOY PRIMERO (para que el entrenamiento del dia aparezca ya), y despues el
+    # backfill de los dias anteriores, de mas viejo a mas nuevo. El CTL/ATL/TSB
+    # se recalcula entero y cronologico despues de cada dia, asi que el orden de
+    # descarga no lo afecta.
+    anteriores = [(hoy - timedelta(days=i)).isoformat()
+                  for i in range(dias_atras - 1, 0, -1)]
+    return [hoy_str] + anteriores
 
 
 def sync_un_dia(atleta_id, modo, fecha_str):
@@ -223,14 +230,6 @@ def procesar_pendientes(conn):
             else:
                 hubo_error = True
                 print(f'     [ERROR] {fecha_str}')
-            # Si Garmin empezo a rate-limitear (429), NO seguir martillando el
-            # resto de los dias: cortar aca. Lo que falte lo completa el sync
-            # pesado 3x/dia, que ya es a prueba de cortes.
-            _s = salida.lower()
-            if '429' in salida or 'too many' in _s or 'rate limit' in _s:
-                print(f'     [STOP] Garmin rate-limit en {fecha_str}: corto, '
-                      f'lo pendiente lo toma el sync pesado 3x/dia.')
-                break
             # Pausa entre dias (no hace falta pausar despues del ultimo)
             if i < len(fechas) - 1:
                 time.sleep(PAUSA_ENTRE_FECHAS_S)
