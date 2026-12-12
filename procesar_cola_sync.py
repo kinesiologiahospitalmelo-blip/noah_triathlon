@@ -38,6 +38,18 @@ import time
 import subprocess
 from datetime import datetime, date, timedelta
 
+# Zona horaria del proceso: Argentina. MISMO fix que sincronizar_garmin.py.
+# Este job corre en GitHub Actions (UTC); sin esto, date.today() cambia de dia
+# a las 21:00 de Argentina (medianoche UTC) y el entrenamiento de HOY se
+# calculaba como "manana" -> no se bajaba hasta el dia siguiente. Fijar TZ
+# alinea date.today() con el dia argentino real. Apagar con NOAH_TZ_AR=0.
+try:
+    if os.environ.get('NOAH_TZ_AR', '1') != '0':
+        os.environ['TZ'] = 'America/Argentina/Buenos_Aires'
+        time.tzset()
+except Exception:
+    pass
+
 try:
     import psycopg2
     import psycopg2.extras

@@ -3057,6 +3057,39 @@ def get_sesion_real(atleta_id):
     }})
 
 
+def _disparar_workflow_sync():
+    """Dispara YA el workflow que procesa la cola, en vez de esperar el cron
+    de */5 min. Best-effort: si no hay token o GitHub falla, devuelve False y
+    NO rompe nada -- el cron igual levanta el pedido como siempre.
+
+    Variables de entorno (en Vercel):
+      GH_DISPATCH_TOKEN - token de GitHub con permiso 'actions: write' en el repo
+      GH_REPO           - 'owner/repo' (ej: kinesiologiahospitalmelo-blip/noah_triathlon)
+      GH_WORKFLOW       - archivo del workflow (default: sync-garmin.yml)
+      GH_REF            - rama donde vive el workflow (default: main)
+    """
+    import os as _os, json as _json, urllib.request as _url
+    token = _os.environ.get('GH_DISPATCH_TOKEN')
+    repo  = _os.environ.get('GH_REPO')
+    if not token or not repo:
+        return False
+    wf  = _os.environ.get('GH_WORKFLOW', 'sync-garmin.yml')
+    ref = _os.environ.get('GH_REF', 'main')
+    url = f'https://api.github.com/repos/{repo}/actions/workflows/{wf}/dispatches'
+    req = _url.Request(
+        url, data=_json.dumps({'ref': ref}).encode(), method='POST',
+        headers={'Authorization': f'Bearer {token}',
+                 'Accept': 'application/vnd.github+json',
+                 'X-GitHub-Api-Version': '2022-11-28',
+                 'User-Agent': 'noah-sync', 'Content-Type': 'application/json'})
+    try:
+        with _url.urlopen(req, timeout=4) as resp:
+            return 200 <= resp.status < 300   # GitHub responde 204 si OK
+    except Exception as e:
+        print(f'[sync] no se pudo disparar el workflow (sigue el cron): {e}')
+        return False
+
+
 @app.route('/api/atletas/<int:atleta_id>/sincronizar', methods=['POST'])
 @requiere_login
 def sincronizar_garmin_endpoint(atleta_id):
@@ -3115,8 +3148,12 @@ def sincronizar_garmin_endpoint(atleta_id):
     finally:
         conn.close()
 
-    return ok({'exito': True, 'estado': 'pendiente',
-                'mensaje': 'Sincronizacion solicitada. Puede tardar unos minutos.'})
+    # Disparar el workflow AHORA para no esperar el cron (best-effort).
+    disparado = _disparar_workflow_sync()
+
+    return ok({'exito': True, 'estado': 'pendiente', 'disparado': disparado,
+                'mensaje': ('Sincronizando ahora...' if disparado
+                            else 'Sincronizacion solicitada. Puede tardar unos minutos.')})
 
 
 def _limpiar_nan(obj):
