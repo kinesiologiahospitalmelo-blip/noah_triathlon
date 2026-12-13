@@ -9,6 +9,7 @@ import NoahFuel from './NoahFuel'
 import SeccionTests from './SeccionTests'
 import AlertaPopup from './AlertaPopup'
 import AlertasCard from './AlertasCard'
+import ShareStudio from './share/ShareStudio'
 import axios from 'axios'
 import {
   LineChart, Line, BarChart, Bar, AreaChart, Area, XAxis, YAxis, Tooltip,
@@ -19,7 +20,7 @@ import { Heart,
   Target, Flag, FlaskConical, CheckCircle2, XCircle, AlertTriangle, Zap, Ruler,
   HeartPulse, Flame, Activity, RotateCw, Satellite, ClipboardList, User, BatteryFull,
   BatteryLow, Moon, GlassWater, Brain, ChevronLeft, ChevronRight, Banana, Minus, Check, Scale, LogOut,
-  UserCircle, MessageCircle, Send, ChevronDown, Home, Clock } from 'lucide-react'
+  UserCircle, MessageCircle, Send, ChevronDown, Home, Clock, Share2 } from 'lucide-react'
 import InicioHome from './InicioHome'
 import RegistroDiario from './RegistroDiario'
 import CicloMenstrual from './CicloMenstrual'
@@ -1403,6 +1404,7 @@ const ActividadCard = memo(function ActividadCard({ act, sesionPresc, atletaId }
   // memo con comparador: solo re-renderiza si cambia la actividad concreta
   // sesionPresc se recrea en cada render del padre — no debe causar remount
   const [expandido, setExpandido] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const laps  = act.laps || []
   const sport = (act.sport || 'running').toLowerCase()
   const s     = SPORT[sport] || SPORT.running
@@ -1442,6 +1444,18 @@ const ActividadCard = memo(function ActividadCard({ act, sesionPresc, atletaId }
             {s.label}
           </div>
         </div>
+        {/* NOAH Share — generar imagen compartible de esta actividad */}
+        <button
+          onClick={() => setShareOpen(true)}
+          style={{
+            display:'flex', alignItems:'center', gap:6, flexShrink:0,
+            padding:'7px 12px', borderRadius:999, cursor:'pointer',
+            border:`1px solid ${s.color}`, background:'transparent',
+            color:s.color, fontSize:12, fontWeight:700,
+          }}
+        >
+          <Share2 size={14}/> Compartir
+        </button>
       </div>
 
       {/* Métricas se muestran en GraficoActividadStreams — sin duplicar */}
@@ -1473,6 +1487,16 @@ const ActividadCard = memo(function ActividadCard({ act, sesionPresc, atletaId }
         />
       )}
 
+      {/* NOAH Share Studio — editor de imagen compartible (overlay) */}
+      {shareOpen && (
+        <ShareStudio
+          API={API}
+          token={(() => { try { return JSON.parse(localStorage.getItem('noah_sesion'))?.token || null } catch { return null } })()}
+          atletaId={atletaId}
+          sesionId={act.sesion_id || act.id}
+          onClose={() => setShareOpen(false)}
+        />
+      )}
 
     </div>
   )
