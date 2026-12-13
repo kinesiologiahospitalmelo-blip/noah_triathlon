@@ -6703,6 +6703,122 @@ except Exception as _e:
     print('Reloj Garmin no activado:', _e)
 
 
+
+
+# ===== NOAH Share Studio — endpoint de lectura (auto-insertado) =====
+# ─────────────────────────────────────────────────────────────────────────────
+# NOAH Share Studio — endpoint de LECTURA exclusivo. Pegar en app.py junto a los
+# demás endpoints de sesiones. Read-only: NO escribe, NO crea/altera tablas, NO
+# toca cálculos existentes. Usa helpers que ya existen en app.py:
+#   get_conn, _token_de_request, _sesion_de_token, ok, error, columnas_de_tabla
+#
+# Seguridad (pedido explícito): la URL NO lleva atleta_id. Se resuelve el dueño
+# de la sesión EN EL BACKEND y se compara con el atleta del token. No se confía
+# en ningún id del cliente. Coach ve cualquiera; atleta, solo lo suyo.
+# ─────────────────────────────────────────────────────────────────────────────
+
+@app.route('/api/sesiones/<int:sesion_id>/share_data', methods=['GET'])
+@requiere_login
+def get_share_data(sesion_id):
+    sesion_auth = _sesion_de_token(_token_de_request())  # {rol, atleta_id}
+    conn = get_conn()
+    try:
+        # 1) Traer la sesión eligiendo SOLO columnas que existan (robusto).
+        cols_disp = set(columnas_de_tabla(conn, 'sesiones'))
+        quiero = ['id', 'atleta_id', 'fecha', 'sport', 'tipo_sesion',
+                  'distance_km', 'duration_min', 'hr_avg', 'hr_max', 'pace',
+                  'speed_kmh', 'ascenso_m', 'tss_total', 'np_watts',
+                  'potencia_media', 'potencia_max', 'wkg', 'intensity_factor',
+                  'calorias', 'te_aerobico', 'swolf', 'paladas', 'n_laps']
+        pick = [c for c in quiero if c in cols_disp]
+        row = conn.execute(
+            f"SELECT {', '.join(pick)} FROM sesiones WHERE id=%s",
+            (sesion_id,)
+        ).fetchone()
+        if not row:
+            return error('Sesión no encontrada', 404)
+        ses = dict(zip(pick, row))
+
+        # 2) PROPIEDAD en el backend. No se confía en ids del cliente.
+        dueno = ses.get('atleta_id')
+        if sesion_auth['rol'] != 'coach' and dueno != sesion_auth['atleta_id']:
+            return error('No autorizado para esta sesión', 403)
+        atleta_id = dueno
+
+        # 3) Agregados desde activity_samples (solo lectura).
+        muestras = conn.execute(
+            "SELECT hr, power_w, cadence, altitude_m, lat, lon, "
+            "stride_cm, vert_osc_mm, gct_ms "
+            "FROM activity_samples WHERE sesion_id=%s AND atleta_id=%s",
+            (sesion_id, atleta_id)
+        ).fetchall()
+
+        def _prom(idx, cond=lambda v: v is not None and v > 0):
+            vals = [float(m[idx]) for m in muestras if m[idx] is not None and cond(float(m[idx]))]
+            return round(sum(vals) / len(vals), 2) if vals else None
+
+        hrs  = [float(m[0]) for m in muestras if m[0] and float(m[0]) > 0]
+        pws  = [float(m[1]) for m in muestras if m[1] and float(m[1]) > 0]
+        stride = _prom(6)   # cm
+        vosc   = _prom(7)   # mm
+        stats = {
+            'hr_avg':          round(sum(hrs) / len(hrs), 1) if hrs else None,
+            'hr_max':          max(hrs) if hrs else None,
+            'power_avg':       round(sum(pws) / len(pws), 1) if pws else None,
+            'cadence_avg':     _prom(2),
+            'stride_avg_m':    round(stride / 100.0, 2) if stride else None,  # cm -> m
+            'vert_osc_avg_cm': round(vosc / 10.0, 1) if vosc else None,       # mm -> cm
+            'gct_avg_ms':      _prom(8),
+        }
+
+        # 4) Banderas de disponibilidad.
+        hay_gps = any((m[4] is not None and m[5] is not None and not (m[4] == 0 and m[5] == 0)) for m in muestras)
+        flags = {
+            'hasGps':       hay_gps,
+            'hasElevation': any(m[3] is not None for m in muestras),
+            'hasHR':        bool(hrs),
+            'hasPower':     bool(pws),
+            'hasCadence':   stats['cadence_avg'] is not None,
+            'hasDynamics':  any(v is not None for v in (stats['stride_avg_m'], stats['vert_osc_avg_cm'], stats['gct_avg_ms'])),
+        }
+
+        # 5) Parciales (laps) — mismas columnas que ya usa el dashboard, read-only.
+        lap_cols = set(columnas_de_tabla(conn, 'laps'))
+        base = ['lap_num', 'distance_km', 'duration_min', 'hr_avg', 'hr_max', 'pace']
+        extra = ['avg_power', 'cadence', 'ascent_m', 'norm_power', 'max_power',
+                 'avg_speed', 'lap_if', 'lap_tss', 'gct_ms', 'vert_osc_mm', 'stride_m']
+        sel = [c for c in base if c in lap_cols] + \
+              [(c if c in lap_cols else f'NULL AS {c}') for c in extra]
+        laps = []
+        try:
+            lr = conn.execute(
+                f"SELECT {', '.join(sel)} FROM laps "
+                "WHERE atleta_id=%s AND sesion_id=%s AND (es_largo IS NULL OR es_largo=0) "
+                "ORDER BY lap_num",
+                (atleta_id, sesion_id)
+            ).fetchall()
+            keys = [c.split(' AS ')[-1] for c in sel]
+            for l in lr:
+                d = dict(zip(keys, l))
+                laps.append({
+                    'lap_num': d.get('lap_num'), 'distance_km': d.get('distance_km'),
+                    'duration_min': d.get('duration_min'), 'hr_avg': d.get('hr_avg'),
+                    'hr_max': d.get('hr_max'), 'pace': d.get('pace'),
+                    'avg_power': d.get('avg_power'), 'cadence': d.get('cadence'),
+                    'ascenso_m': d.get('ascent_m'), 'max_power': d.get('max_power'),
+                    'lap_if': d.get('lap_if'), 'lap_tss': d.get('lap_tss'),
+                    'gct_ms': d.get('gct_ms'), 'vert_osc_mm': d.get('vert_osc_mm'),
+                    'stride_m': d.get('stride_m'),
+                })
+        except Exception:
+            laps = []  # si no hay tabla laps / columnas, no se rompe
+        flags['hasLaps'] = len(laps) > 1
+
+        return ok({'sesion': ses, 'stats': stats, 'flags': flags, 'laps': laps})
+    finally:
+        conn.close()
+
+
 if __name__ == '__main__':
     print('=' * 50)
     print('  NOA API — Backend Flask')
