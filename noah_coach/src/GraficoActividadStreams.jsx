@@ -5,8 +5,9 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import {
   Clock, Ruler, HeartPulse, Flame, Zap, BarChart3, Scale, Target,
   Ruler as RulerAlt, Footprints, Bike as BikeIcon, Waves, Mountain, RotateCw,
-  ClipboardList
+  ClipboardList, Share2
 } from 'lucide-react'
+import ShareStudio from './share/ShareStudio'
 
 // API — en la PC/celular de casa (red local) sigue usando el puerto 5000,
 // como ya funcionaba. En Vercel (1 sola dirección para front y backend)
@@ -215,6 +216,7 @@ export default function GraficoActividadStreams({
   // Colapsar/expandir el grafico principal para ahorrar espacio -- abierto
   // por defecto, el usuario lo puede cerrar tocando el chevron del header.
   const [chartOpen, setChartOpen]     = useState(true)
+  const [shareOpen, setShareOpen]     = useState(false)
   // ── Ancho REAL del contenedor (fix de raíz): el gráfico se dibuja a los px
   //    reales en vez de un lienzo fijo de 720, así NO se encoge en mobile y la
   //    letra se ve a tamaño real (1:1). Se remide ante resize/rotación. ──
@@ -610,6 +612,24 @@ export default function GraficoActividadStreams({
       border: '1px solid rgba(255,255,255,0.08)',
       boxShadow: '0 22px 48px -18px rgba(41,45,41,0.55), inset 0 1px 0 rgba(255,255,255,0.08)',
     }}>
+      {/* NOAH Share — botón para generar imagen compartible de esta actividad */}
+      {sesionId && atletaId && (
+        <div style={{ display:'flex', justifyContent:'flex-end', padding:'10px 12px 0' }}>
+          <button
+            onClick={() => setShareOpen(true)}
+            style={{
+              display:'flex', alignItems:'center', gap:6, flexShrink:0,
+              padding:'7px 13px', borderRadius:999, cursor:'pointer',
+              border:'1px solid rgba(255,255,255,0.22)',
+              background:'rgba(255,255,255,0.06)',
+              color:'#fff', fontSize:12, fontWeight:700,
+            }}
+          >
+            <Share2 size={14}/> Compartir
+          </button>
+        </div>
+      )}
+
       {/* Métricas individuales */}
       <div style={{ padding: '8px 2px 12px' }}>
 
@@ -1111,6 +1131,29 @@ export default function GraficoActividadStreams({
           hover={hover} setHover={setHover}
           ftp={act?.ftp_watts || act?.ftp}
           defaultOpen={esLaps} paceUmbral={effUmbral} zonasReales={_zonasData?.zonas}/>
+      )}
+
+      {/* NOAH Share Studio — overlay flotante sobre toda la pantalla */}
+      {shareOpen && (
+        <div
+          onClick={() => setShareOpen(false)}
+          style={{
+            position:'fixed', inset:0, zIndex:9999,
+            background:'rgba(8,10,16,0.72)', backdropFilter:'blur(4px)',
+            display:'flex', alignItems:'flex-start', justifyContent:'center',
+            overflowY:'auto', padding:'24px 12px',
+          }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ width:'100%', maxWidth:460 }}>
+            <ShareStudio
+              API={API}
+              token={(() => { try { return JSON.parse(localStorage.getItem('noah_sesion'))?.token || null } catch { return null } })()}
+              atletaId={atletaId}
+              sesionId={sesionId}
+              onClose={() => setShareOpen(false)}
+            />
+          </div>
+        </div>
       )}
     </div>
   )
