@@ -6723,6 +6723,7 @@ def get_share_data(sesion_id):
     sesion_auth = _sesion_de_token(_token_de_request())  # {rol, atleta_id}
     conn = get_conn()
     try:
+        from db_compat import columnas_de_tabla
         # 1) Traer la sesión eligiendo SOLO columnas que existan (robusto).
         cols_disp = set(columnas_de_tabla(conn, 'sesiones'))
         quiero = ['id', 'atleta_id', 'fecha', 'sport', 'tipo_sesion',
@@ -6745,10 +6746,11 @@ def get_share_data(sesion_id):
             return error('No autorizado para esta sesión', 403)
         atleta_id = dueno
 
-        # 3) Agregados desde activity_samples (solo lectura).
+        # 3) Agregados desde activity_samples. OJO: esta tabla NO guarda
+        #    dinámica de carrera (stride/gct/oscilación). Eso vive en `laps`
+        #    y se completa más abajo. Acá solo columnas que existen.
         muestras = conn.execute(
-            "SELECT hr, power_w, cadence, altitude_m, lat, lon, "
-            "stride_cm, vert_osc_mm, gct_ms "
+            "SELECT hr, power_w, cadence, altitude_m, lat, lon "
             "FROM activity_samples WHERE sesion_id=%s AND atleta_id=%s",
             (sesion_id, atleta_id)
         ).fetchall()
@@ -6759,16 +6761,14 @@ def get_share_data(sesion_id):
 
         hrs  = [float(m[0]) for m in muestras if m[0] and float(m[0]) > 0]
         pws  = [float(m[1]) for m in muestras if m[1] and float(m[1]) > 0]
-        stride = _prom(6)   # cm
-        vosc   = _prom(7)   # mm
         stats = {
             'hr_avg':          round(sum(hrs) / len(hrs), 1) if hrs else None,
             'hr_max':          max(hrs) if hrs else None,
             'power_avg':       round(sum(pws) / len(pws), 1) if pws else None,
             'cadence_avg':     _prom(2),
-            'stride_avg_m':    round(stride / 100.0, 2) if stride else None,  # cm -> m
-            'vert_osc_avg_cm': round(vosc / 10.0, 1) if vosc else None,       # mm -> cm
-            'gct_avg_ms':      _prom(8),
+            'stride_avg_m':    None,  # se completa desde laps
+            'vert_osc_avg_cm': None,  # se completa desde laps
+            'gct_avg_ms':      None,  # se completa desde laps
         }
 
         # 4) Banderas de disponibilidad.
@@ -6779,7 +6779,7 @@ def get_share_data(sesion_id):
             'hasHR':        bool(hrs),
             'hasPower':     bool(pws),
             'hasCadence':   stats['cadence_avg'] is not None,
-            'hasDynamics':  any(v is not None for v in (stats['stride_avg_m'], stats['vert_osc_avg_cm'], stats['gct_avg_ms'])),
+            'hasDynamics':  False,  # se recalcula con laps
         }
 
         # 5) Parciales (laps) — mismas columnas que ya usa el dashboard, read-only.
@@ -6812,9 +6812,23 @@ def get_share_data(sesion_id):
                 })
         except Exception:
             laps = []  # si no hay tabla laps / columnas, no se rompe
+
+        # 6) Dinámica de carrera desde laps (activity_samples no la guarda).
+        def _avg_lap(key, factor=1.0):
+            vals = [float(l[key]) for l in laps
+                    if l.get(key) is not None and float(l[key]) > 0]
+            return round(sum(vals) / len(vals) * factor, 2) if vals else None
+        stats['stride_avg_m'] = _avg_lap('stride_m')          # ya en metros
+        stats['gct_avg_ms']   = _avg_lap('gct_ms')            # ms
+        _vosc = _avg_lap('vert_osc_mm')                        # mm
+        stats['vert_osc_avg_cm'] = round(_vosc / 10.0, 1) if _vosc else None
+        flags['hasDynamics'] = any(v is not None for v in (
+            stats['stride_avg_m'], stats['vert_osc_avg_cm'], stats['gct_avg_ms']))
         flags['hasLaps'] = len(laps) > 1
 
         return ok({'sesion': ses, 'stats': stats, 'flags': flags, 'laps': laps})
+    except Exception as e:
+        return error(f'share_data: {e}')
     finally:
         conn.close()
 
