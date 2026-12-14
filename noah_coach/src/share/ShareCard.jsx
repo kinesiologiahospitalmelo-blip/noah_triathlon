@@ -10,7 +10,7 @@ import { useEffect, useRef } from 'react'
 import { LineChart, Line, ResponsiveContainer } from 'recharts'
 import { SHARE } from './tokens.js'
 
-const ISOTIPO = '/share/assets/NOAH_isotipo_original.svg'
+const ISOTIPO = '/assets/NOAH_isotipo_original.svg'
 export const FORMATOS = { story: { w: 1080, h: 1920 }, feed: { w: 1080, h: 1350 }, square: { w: 1080, h: 1080 } }
 
 const CSS = `
@@ -137,16 +137,16 @@ export default function ShareCard({ activity: a, template = 'editorial', format 
   const sel = (metrics && metrics.length ? metrics : a.secundarias.map(m => m.id))
   const chosen = a.secundarias.filter(m => sel.includes(m.id))
   const base = { width: w, height: h, fontSize: 16 }
-  const SPORT_PHOTO = { running: '/share/assets/run_m.jpg', cycling: '/share/assets/bike_m.jpg', swimming: '/share/assets/swim_m.jpg' }
+  const SPORT_PHOTO = { running: '/assets/run_m.jpg', cycling: '/assets/bike_m.jpg', swimming: '/assets/swim_m.jpg' }
   const foto = photoUrl || SPORT_PHOTO[a.sport]
-  const Foto = ({ pos }) => <img className="photo" src={foto || '/share/assets/fondo_grunge.jpg'} alt="" style={pos ? { objectPosition: pos } : undefined} />
+  const Foto = ({ pos }) => <img className="photo" src={foto || '/assets/fondo_grunge.jpg'} alt="" style={pos ? { objectPosition: pos } : undefined} />
   const Sig = ({ wd = 150 }) => <div className="sig" style={{ width: px(w, wd), height: px(w, 9), margin: `${px(w, 20)}px 0 ${px(w, 24)}px` }} />
 
   // ───── ROUTE ─────  (fondo topográfico de marca + ruta GPS real en SVG)
   if (template === 'route') {
     return (
       <div className="nss" style={base}>
-        <img className="photo" src="/share/assets/fondo_topo.jpg" alt="" />
+        <img className="photo" src="/assets/fondo_topo.jpg" alt="" />
         <div className="ov" style={{ background: 'linear-gradient(180deg,rgba(11,16,32,.25) 0%,rgba(11,16,32,.05) 30%,rgba(11,16,32,.55) 72%,rgba(11,16,32,.92) 100%)' }} />
         <div style={{ position: 'absolute', top: px(w, 230), left: px(w, 70), right: px(w, 70), height: px(w, 720), zIndex: 2 }}>
           {route && route.length > 1 && <RutaSVG coords={route} />}

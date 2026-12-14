@@ -15,7 +15,7 @@ import '@fontsource/inter/600.css'
 import { useEffect, useState, useRef } from 'react'
 import { loadActivity, loadRoute } from './data.js'
 import ShareCard, { FORMATOS } from './ShareCard.jsx'
-import { cardToPng, descargar } from './exportCard.js'
+import { cardToPng, descargar, dataUrlABlob } from './exportCard.js'
 import { SHARE, SHARE_FONT } from './tokens.js'
 
 const TPL = [
@@ -59,8 +59,14 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
     }
   }, [act, route, API, token, atletaId, sesionId])
 
-  if (err) return <div style={{ padding: 24, fontFamily: SHARE_FONT.ui }}>No se pudo cargar la actividad: {err}</div>
-  if (!act) return <div style={{ padding: 24, fontFamily: SHARE_FONT.ui }}>Cargando…</div>
+  const panelMsg = { padding: 24, fontFamily: SHARE_FONT.ui, color: SHARE.navy, background: SHARE.light, borderRadius: 20, boxShadow: '0 30px 80px -20px rgba(0,0,0,0.55)' }
+  if (err) return (
+    <div style={panelMsg}>
+      No se pudo cargar la actividad: {err}
+      {onClose && <div style={{ marginTop: 16 }}><button onClick={onClose} style={{ padding: '10px 16px', borderRadius: 10, border: `1.5px solid ${SHARE.grey}`, background: 'transparent', color: SHARE.navy, fontWeight: 600, cursor: 'pointer' }}>Cerrar</button></div>}
+    </div>
+  )
+  if (!act) return <div style={panelMsg}>Cargando…</div>
 
   const permitida = (id) => act.templatesAllowed[id]
   const tplActual = permitida(tpl) ? tpl : 'editorial'
@@ -71,16 +77,42 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
   }
   const toggle = (id) => setSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id].slice(-4))
 
-  const exportar = async () => {
+  const nombreArchivo = () => `noah_${act.sport}_${tplActual}_${fmt}.png`
+
+  const generarPng = async () => {
     const node = fullRef.current?.querySelector('.nss')
-    if (!node) return
+    if (!node) throw new Error('No se encontró la tarjeta')
+    return await cardToPng(node, { width: w, height: h,
+      mapInstance: tplActual === 'route' ? mapInst : null })
+  }
+
+  // Descargar la imagen al dispositivo.
+  const exportar = async () => {
     setExpo(true)
     try {
-      const url = await cardToPng(node, { width: w, height: h,
-        mapInstance: tplActual === 'route' ? mapInst : null })
-      descargar(url, `noah_${act.sport}_${tplActual}_${fmt}.png`)
+      const url = await generarPng()
+      descargar(url, nombreArchivo())
     } catch (e) {
-      alert('No se pudo exportar: ' + (e && e.message))
+      alert('No se pudo descargar: ' + ((e && e.message) || 'error desconocido'))
+    } finally { setExpo(false) }
+  }
+
+  // Compartir a redes (IG, TikTok, X, WhatsApp…) con el menú nativo del celular.
+  const compartir = async () => {
+    setExpo(true)
+    try {
+      const url = await generarPng()
+      const file = new File([dataUrlABlob(url)], nombreArchivo(), { type: 'image/png' })
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'NOAH', text: '#NOAHShare' })
+      } else {
+        // Navegador sin compartir de archivos (ej. escritorio) → descarga.
+        descargar(url, nombreArchivo())
+        alert('Tu navegador no permite compartir directo. Descargué la imagen para que la subas a la red que quieras.')
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') return   // el usuario canceló: no es error
+      alert('No se pudo compartir: ' + ((e && e.message) || 'error desconocido'))
     } finally { setExpo(false) }
   }
 
@@ -95,7 +127,7 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
   })
 
   return (
-    <div style={{ display: 'flex', gap: 28, padding: 24, fontFamily: SHARE_FONT.ui, color: SHARE.navy, flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', gap: 28, padding: 24, fontFamily: SHARE_FONT.ui, color: SHARE.navy, flexWrap: 'wrap', background: SHARE.light, borderRadius: 20, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 30px 80px -20px rgba(0,0,0,0.55)' }}>
       {/* preview */}
       <div style={{ width: w * escala, height: h * escala, flex: 'none' }}>
         <div ref={fullRef} style={{ width: w, height: h, transform: `scale(${escala})`, transformOrigin: 'top left' }}>
@@ -140,10 +172,14 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
           </div>
         </div>
 
-        <div style={{ marginTop: 'auto', display: 'flex', gap: 12, alignItems: 'center' }}>
+        <div style={{ marginTop: 'auto', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button onClick={compartir} disabled={expo}
+            style={{ padding: '12px 24px', borderRadius: 12, border: 'none', background: SHARE.purple, color: '#fff', fontWeight: 700, fontFamily: SHARE_FONT.display, cursor: expo ? 'wait' : 'pointer', opacity: expo ? .7 : 1 }}>
+            {expo ? 'Generando…' : 'Compartir'}
+          </button>
           <button onClick={exportar} disabled={expo}
-            style={{ padding: '12px 22px', borderRadius: 12, border: 'none', background: SHARE.purple, color: '#fff', fontWeight: 700, fontFamily: SHARE_FONT.display, cursor: expo ? 'wait' : 'pointer', opacity: expo ? .7 : 1 }}>
-            {expo ? 'Generando…' : `Descargar PNG (${fmt})`}
+            style={{ padding: '12px 18px', borderRadius: 12, border: `1.5px solid ${SHARE.purple}`, background: 'transparent', color: SHARE.purple, fontWeight: 700, fontFamily: SHARE_FONT.ui, cursor: expo ? 'wait' : 'pointer', opacity: expo ? .7 : 1 }}>
+            Descargar
           </button>
           {onClose && <button onClick={onClose} style={{ padding: '12px 18px', borderRadius: 12, border: `1.5px solid ${SHARE.grey}`, background: 'transparent', color: SHARE.navy, fontWeight: 600, cursor: 'pointer' }}>Cerrar</button>}
         </div>
