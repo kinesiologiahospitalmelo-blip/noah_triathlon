@@ -1102,6 +1102,69 @@ def get_prescripcion(atleta_id):
     })
 
 
+@app.route('/api/atletas/<int:atleta_id>/prescripcion/<int:presc_id>/sesion/<int:sesion_num>/push_garmin', methods=['POST'])
+@requiere_login
+def push_sesion_garmin(atleta_id, presc_id, sesion_num):
+    """Envía una sesión PRESCRIPTA de NOAH al Garmin del atleta como workout
+    estructurado, y la agenda a su fecha (baja al reloj). Solo lectura de la
+    prescripción; no toca datos. Propiedad verificada en backend."""
+    try:
+        from db_compat import columnas_de_tabla
+        conn = get_conn()
+        try:
+            # La prescripción debe pertenecer al atleta de la URL (salvo coach).
+            dueno = conn.execute(
+                'SELECT atleta_id FROM prescripciones WHERE id=%s', (presc_id,)
+            ).fetchone()
+            if not dueno:
+                return error('Prescripción no encontrada', 404)
+            if dueno[0] != atleta_id:
+                return error('La prescripción no pertenece a este atleta', 403)
+
+            cols = set(columnas_de_tabla(conn, 'prescripcion_bloques'))
+            campos = ['nombre', 'zona', 'zona_nombre', 'duracion_min',
+                      'repeticiones', 'pausa_min', 'pausa_activa', 'hr_min',
+                      'hr_max', 'pace_ref', 'descripcion', 'watts_min',
+                      'watts_max', 'sport', 'sesion_sport', 'sesion_nombre',
+                      'sesion_fecha']
+            sel = [c for c in campos if c in cols]
+            orden = 'bloque_num' if 'bloque_num' in cols else 'id'
+            filas = conn.execute(
+                f"SELECT {', '.join(sel)} FROM prescripcion_bloques "
+                f"WHERE prescripcion_id=%s AND sesion_num=%s ORDER BY {orden}",
+                (presc_id, sesion_num)
+            ).fetchall()
+        finally:
+            conn.close()
+
+        if not filas:
+            return error('No se encontraron bloques para esa sesión', 404)
+
+        bloques = [dict(zip(sel, f)) for f in filas]
+        sport = next((b.get('sesion_sport') or b.get('sport')
+                      for b in bloques if (b.get('sesion_sport') or b.get('sport'))),
+                     'running')
+        nombre = next((b.get('sesion_nombre') for b in bloques if b.get('sesion_nombre')),
+                      f'NOAH — sesión {sesion_num}')
+        fecha = next((b.get('sesion_fecha') for b in bloques if b.get('sesion_fecha')), None)
+
+        from garmin_workout_push import bloques_a_workout_garmin, push_workout_a_garmin
+        workout = bloques_a_workout_garmin(sport, nombre, bloques)
+        res = push_workout_a_garmin(get_conn, atleta_id, workout, fecha)
+
+        return ok({
+            'ok': True,
+            'workoutId': res['workoutId'],
+            'agendado': res['scheduled'],
+            'fecha': (str(fecha)[:10] if fecha else None),
+            'nombre': nombre,
+            'sport': sport,
+            'pasos': len(bloques),
+        })
+    except Exception as e:
+        return error(f'push_garmin: {e}', 500)
+
+
 @app.route('/api/atletas/<int:atleta_id>/sesiones/<int:sesion_id>', methods=['PATCH'])
 @requiere_login
 def actualizar_estado_sesion(atleta_id, sesion_id):
@@ -6826,7 +6889,16 @@ def get_share_data(sesion_id):
             stats['stride_avg_m'], stats['vert_osc_avg_cm'], stats['gct_avg_ms']))
         flags['hasLaps'] = len(laps) > 1
 
-        return ok({'sesion': ses, 'stats': stats, 'flags': flags, 'laps': laps})
+        # Sexo del atleta (para elegir la foto del Share: femenina / masculina).
+        try:
+            _sx = conn.execute('SELECT sexo FROM atletas WHERE id=%s',
+                               (atleta_id,)).fetchone()
+            sexo = (_sx[0] if _sx and _sx[0] else 'M')
+        except Exception:
+            sexo = 'M'
+
+        return ok({'sesion': ses, 'stats': stats, 'flags': flags,
+                   'laps': laps, 'sexo': sexo})
     except Exception as e:
         return error(f'share_data: {e}')
     finally:
