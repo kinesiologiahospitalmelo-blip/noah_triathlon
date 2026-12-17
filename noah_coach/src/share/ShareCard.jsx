@@ -113,7 +113,7 @@ function pathSuave(pts) {
 }
 // Bandera blanca (inicio = pleno, llegada = cuadros).
 function Bandera({ x, y, meta }) {
-  const s = 6.6
+  const s = 5
   return (
     <g transform={`translate(${x},${y})`}>
       <line x1="0" y1="0" x2="0" y2={-s} stroke="#fff" strokeWidth="0.9" strokeLinecap="round" />
@@ -130,7 +130,7 @@ function Bandera({ x, y, meta }) {
   )
 }
 // ── Recorrido GPS como trazo suavizado (nítido, nunca pixelado). ─────────────
-function RutaSVG({ coords, strokeW = 2.7 }) {
+function RutaSVG({ coords, strokeW = 1.9 }) {
   if (!coords || coords.length < 2) return null
   // submuestreo a ~160 puntos para un trazo limpio
   const paso = Math.max(1, Math.floor(coords.length / 160))
@@ -151,29 +151,35 @@ function RutaSVG({ coords, strokeW = 2.7 }) {
         <linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={SHARE.purple}/><stop offset="1" stopColor={SHARE.green}/></linearGradient>
         <filter id="rglow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.1" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       </defs>
-      <path d={d} fill="none" stroke="rgba(0,0,0,.45)" strokeWidth={strokeW + 2.2} strokeLinecap="round" strokeLinejoin="round" />
-      <path d={d} fill="none" stroke={SHARE.purple} strokeWidth={strokeW + 1.4} strokeLinecap="round" strokeLinejoin="round" opacity="0.6" filter="url(#rglow)" />
+      <path d={d} fill="none" stroke="rgba(0,0,0,.4)" strokeWidth={strokeW + 1.3} strokeLinecap="round" strokeLinejoin="round" />
+      <path d={d} fill="none" stroke={SHARE.purple} strokeWidth={strokeW + 0.9} strokeLinecap="round" strokeLinejoin="round" opacity="0.5" filter="url(#rglow)" />
       <path d={d} fill="none" stroke="#fff" strokeWidth={strokeW} strokeLinecap="round" strokeLinejoin="round" />
-      <Bandera x={sx} y={sy} meta={false} />
-      <Bandera x={ex} y={ey} meta={true} />
+      {Math.hypot(ex - sx, ey - sy) < 7
+        ? <g><circle cx={sx} cy={sy} r="2.3" fill="#0B1020" stroke="#fff" strokeWidth="1.1" /><circle cx={sx} cy={sy} r="0.9" fill="#fff" /></g>
+        : <><circle cx={sx} cy={sy} r="1.9" fill={SHARE.green} stroke="#fff" strokeWidth="0.9" /><Bandera x={ex} y={ey} meta={true} /></>}
     </svg>
   )
 }
-// ── Perfil de elevación real: línea BLANCA + área violeta, etiquetada y grande ─
-function Elev({ data, w }) {
-  if (!data || data.length < 3) return null
+// ── Curva de esfuerzo en el tiempo (FC o potencia): línea BLANCA + área violeta,
+//    etiquetada. 2 variables (valor vs tiempo). Minimalista. ────────────────────
+function SerieCurva({ series, w }) {
+  const hr = (series || []).map(p => p.hr).filter(v => v != null && v > 0)
+  const pw = (series || []).map(p => p.power).filter(v => v != null && v > 0)
+  let data = hr, lab = 'Frecuencia cardíaca', unit = 'ppm'
+  if (data.length < 3 && pw.length >= 3) { data = pw; lab = 'Potencia'; unit = 'W' }
+  if (data.length < 3) return null
   const mn = Math.min(...data), mx = Math.max(...data), rg = (mx - mn) || 1, n = data.length
   const pts = data.map((v, i) => `${(i / (n - 1)) * 100},${48 - ((v - mn) / rg) * 42}`)
-  const gan = Math.round(data.reduce((a, v, i) => a + (i > 0 && v > data[i - 1] ? v - data[i - 1] : 0), 0))
+  const avg = Math.round(data.reduce((a, b) => a + b, 0) / n)
   return (
-    <div style={{ marginTop: px(w, 20) }}>
+    <div style={{ marginTop: px(w, 18) }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: px(w, 8) }}>
-        <span className="k" style={{ fontSize: px(w, 23) }}>Elevación</span>
-        <span style={{ fontFamily: "'Sora',sans-serif", fontWeight: 700, fontSize: px(w, 26), color: '#fff' }}>+{gan}<small style={{ fontSize: px(w, 18), color: 'rgba(255,255,255,.7)' }}> m</small></span>
+        <span className="k" style={{ fontSize: px(w, 22) }}>{lab} · en el tiempo</span>
+        <span style={{ fontFamily: "'Sora',sans-serif", fontWeight: 700, fontSize: px(w, 26), color: '#fff' }}>{avg}<small style={{ fontSize: px(w, 18), color: 'rgba(255,255,255,.7)' }}> {unit} prom</small></span>
       </div>
-      <svg viewBox="0 0 100 50" preserveAspectRatio="none" style={{ width: '100%', height: px(w, 155), display: 'block' }}>
+      <svg viewBox="0 0 100 50" preserveAspectRatio="none" style={{ width: '100%', height: px(w, 150), display: 'block' }}>
         <path d={`M0,50 L${pts.join(' L')} L100,50 Z`} fill={SHARE.purple + '55'} />
-        <path d={`M${pts.join(' L')}`} fill="none" stroke="#fff" strokeWidth="2.8" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        <path d={`M${pts.join(' L')}`} fill="none" stroke="#fff" strokeWidth="2.6" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
       </svg>
     </div>
   )
@@ -270,7 +276,6 @@ export default function ShareCard({ activity: a, template = 'editorial', format 
           </div>
           <div style={{ padding: `${px(w, 8)}px ${pad}px ${px(w, 60)}px` }}>
             <Reparto ms={reparto} w={w} big={56} max={4} />
-            <Elev data={elevation} w={w} />
             <TagRow w={w} />
           </div>
         </div>
@@ -295,8 +300,9 @@ export default function ShareCard({ activity: a, template = 'editorial', format 
               ? <Anillos zonas={zonas} w={w} />
               : <Reparto ms={reparto} w={w} big={58} />}
           </div>
-          <div style={{ padding: `0 ${pad}px ${px(w, 58)}px` }}>
-            <Reparto ms={reparto} w={w} big={56} />
+          <div style={{ padding: `0 ${pad}px ${px(w, 54)}px` }}>
+            <SerieCurva series={series} w={w} />
+            <div style={{ marginTop: px(w, 20) }}><Reparto ms={reparto} w={w} big={54} max={4} /></div>
             <TagRow w={w} />
           </div>
         </div>
