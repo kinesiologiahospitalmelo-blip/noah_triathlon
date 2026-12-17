@@ -13,7 +13,7 @@ import '@fontsource/sora/800.css'
 import '@fontsource/inter/400.css'
 import '@fontsource/inter/600.css'
 import { useEffect, useState, useRef } from 'react'
-import { loadActivity, loadRoute } from './data.js'
+import { loadActivity, loadStreams } from './data.js'
 import ShareCard, { FORMATOS } from './ShareCard.jsx'
 import { cardToPng, descargar, dataUrlABlob } from './exportCard.js'
 import { SHARE, SHARE_FONT } from './tokens.js'
@@ -36,7 +36,7 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
   const [tpl, setTpl] = useState('editorial')
   const [fmt, setFmt] = useState('story')
   const [photo, setPhoto] = useState(null)       // dataURL de la foto del atleta
-  const [route, setRoute] = useState(null)
+  const [streams, setStreams] = useState(null)   // {coords, elevation, series, zonas}
   const [sel, setSel] = useState([])             // ids de secundarias elegidas
   const [mapInst, setMapInst] = useState(null)   // instancia MapLibre (plantilla Route)
   const [expo, setExpo] = useState(false)        // exportando…
@@ -52,12 +52,12 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
     return () => { vivo = false }
   }, [API, token, sesionId])
 
-  // traer ruta solo si la plantilla Route está permitida
+  // traer streams (recorrido + elevación + series + zonas) una vez cargada la actividad
   useEffect(() => {
-    if (act?.templatesAllowed?.route && !route) {
-      loadRoute({ API, token, atletaId, sesionId }).then(setRoute).catch(() => {})
+    if (act && !streams) {
+      loadStreams({ API, token, atletaId, sesionId }).then(setStreams).catch(() => {})
     }
-  }, [act, route, API, token, atletaId, sesionId])
+  }, [act, streams, API, token, atletaId, sesionId])
 
   const panelMsg = { padding: 24, fontFamily: SHARE_FONT.ui, color: SHARE.navy, background: SHARE.light, borderRadius: 20, boxShadow: '0 30px 80px -20px rgba(0,0,0,0.55)' }
   if (err) return (
@@ -132,7 +132,10 @@ export default function ShareStudio({ API, token, atletaId, sesionId, onClose })
       <div style={{ width: w * escala, height: h * escala, flex: 'none' }}>
         <div ref={fullRef} style={{ width: w, height: h, transform: `scale(${escala})`, transformOrigin: 'top left' }}>
           <ShareCard activity={act} template={tplActual} format={fmt}
-                     photoUrl={photo} metrics={sel} route={route} onMapReady={setMapInst} />
+                     photoUrl={photo} metrics={sel}
+                     route={streams?.coords} elevation={streams?.elevation}
+                     series={streams?.series} zonas={streams?.zonas}
+                     onMapReady={setMapInst} />
         </div>
       </div>
 

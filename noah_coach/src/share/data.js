@@ -30,15 +30,30 @@ export async function loadActivity({ API, token, sesionId }) {
     stats:  body.stats  || {},
     flags:  body.flags  || {},
     laps:   body.laps   || [],
+    sexo:   body.sexo   || 'M',
   })
 }
 
-// Solo cuando se va a renderizar la plantilla Route: trae los puntos del mapa.
-export async function loadRoute({ API, token, atletaId, sesionId }) {
+// Trae los streams para el Share: recorrido (lat/lon), elevación, series (FC/
+// potencia) y zonas reales. El endpoint envuelve en {ok, data}, así que hay que
+// desenvolver (ese era el bug por el que el mapa "nunca salía").
+export async function loadStreams({ API, token, atletaId, sesionId }) {
   const r = await authGet(API, token, `/atletas/${atletaId}/activity_streams?sesion_id=${sesionId}`)
              .catch(() => ({}))
-  const series = r.series || r.streams || []
-  return series
+  const body = r.data || r
+  const series = body.series || body.streams || []
+  const num = (v) => (v != null && !Number.isNaN(Number(v)) ? Number(v) : null)
+
+  const coords = series
     .filter(p => p.lat != null && p.lon != null && !(p.lat === 0 && p.lon === 0))
-    .map(p => [p.lon, p.lat])   // formato [lng, lat] para maplibre
+    .map(p => [p.lon, p.lat])   // [lng, lat]
+
+  const elevation = series.map(p => num(p.altitude_m)).filter(v => v != null)
+
+  // Serie para la curva (submuestreada a ~200 puntos para que exporte liviano).
+  const paso = Math.max(1, Math.floor(series.length / 200))
+  const curva = series.filter((_, i) => i % paso === 0)
+    .map((p, i) => ({ i, hr: num(p.hr), power: num(p.power ?? p.power_w) }))
+
+  return { coords, elevation, series: curva, zonas: body.zonas || {} }
 }

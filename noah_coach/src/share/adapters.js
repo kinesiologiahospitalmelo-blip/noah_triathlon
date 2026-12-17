@@ -169,6 +169,7 @@ export function normalizeActivity(raw) {
   return {
     id: ses.id,
     sport,
+    sexo: (raw.sexo || 'M').toString().toUpperCase().startsWith('F') ? 'F' : 'M',
     sportLabel: SPORT_LABEL[sport] || sport,
     subtipo: esNado ? (flags.hasGps ? 'aguas abiertas' : 'piscina') : null,
     accent: SHARE_ACCENT,
