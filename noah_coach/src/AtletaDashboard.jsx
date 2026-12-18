@@ -621,8 +621,7 @@ function SesionCard({ sesion, expandida, onToggle, esHoy, atletaId, prescId }) {
   // ── Enviar a Garmin — sube esta sesión prescripta al reloj del atleta ──
   const [gEstado, setGEstado] = useState(null)   // null | 'load' | 'ok' | 'err'
   const [gMsg, setGMsg] = useState('')
-  const puedeEnviarGarmin = prescId != null && sesion?.sesion_num != null && atletaId &&
-                            getDiaKey(sesion.fecha) >= hoyKey()
+  const puedeEnviarGarmin = prescId != null && sesion?.sesion_num != null && atletaId
   const enviarGarmin = async () => {
     if (gEstado === 'load') return
     setGEstado('load'); setGMsg('')
