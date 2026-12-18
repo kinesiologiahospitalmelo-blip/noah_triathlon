@@ -248,29 +248,62 @@ def push_workout_a_garmin(get_conn, atleta_id, workout_json, fecha=None):
     return {'workoutId': wid, 'scheduled': agendado}
 
 
-def _garth_post(client, path, payload):
-    """POST a la API interna de Garmin Connect, tolerante a distintas versiones
-    de garth. Devuelve el JSON de respuesta (dict) o {}."""
-    garth = client.garth
-    # Estrategia A: connectapi(path, method='POST', json=...) → devuelve dict.
-    try:
-        r = garth.connectapi(path, method='POST', json=payload)
-        if isinstance(r, dict):
-            return r
-        if r is None:
+GARMIN_BASE = 'https://connectapi.garmin.com'
+
+
+def _json(resp):
+    """Devuelve el JSON de una respuesta (dict) o {} si no hay cuerpo."""
+    if resp is None:
+        return {}
+    if isinstance(resp, dict):
+        return resp
+    if hasattr(resp, 'json'):
+        try:
+            return resp.json()
+        except Exception:
             return {}
-        # Algunas versiones devuelven un Response.
-        if hasattr(r, 'json'):
-            try:
-                return r.json()
-            except Exception:
-                return {}
-        return {}
-    except TypeError:
-        pass  # esta versión de connectapi no acepta method → probar B
-    # Estrategia B: post('connectapi', path, api=True, json=...) → Response.
-    resp = garth.post('connectapi', path, api=True, json=payload)
+    return {}
+
+
+def _connectapi(obj, path, payload):
+    """Intenta POST vía un cliente garth (atributo .garth o el Garmin directo)."""
+    # a) connectapi(path, method='POST', json=...) → dict o Response
     try:
-        return resp.json()
+        return _json(obj.connectapi(path, method='POST', json=payload))
+    except TypeError:
+        pass
+    # b) post('connectapi', path, api=True, json=...) → Response
+    return _json(obj.post('connectapi', path, api=True, json=payload))
+
+
+def _garth_post(client, path, payload):
+    """POST a la API interna de Garmin Connect, tolerante a TODAS las versiones de
+    garminconnect (el atributo interno cambió entre versiones). Devuelve dict."""
+    # 1) client.garth (garth.Client) — versiones modernas
+    g = getattr(client, 'garth', None)
+    if g is not None:
+        return _connectapi(g, path, payload)
+
+    # 2) El propio Garmin expone connectapi/post
+    if hasattr(client, 'connectapi') or hasattr(client, 'post'):
+        return _connectapi(client, path, payload)
+
+    # 3) modern_rest_client (garth rest) → URL absoluta
+    mrc = getattr(client, 'modern_rest_client', None)
+    if mrc is not None and hasattr(mrc, 'post'):
+        return _json(mrc.post(GARMIN_BASE + path, json=payload))
+
+    # 4) session de requests cruda (cookies/oauth ya cargadas)
+    sess = getattr(client, 'session', None)
+    if sess is not None and hasattr(sess, 'post'):
+        return _json(sess.post(GARMIN_BASE + path, json=payload))
+
+    # 5) módulo garth global (garminconnect lo configura en el login)
+    try:
+        import garth as _garth
+        return _json(_garth.connectapi(path, method='POST', json=payload))
     except Exception:
-        return {}
+        pass
+
+    attrs = [a for a in dir(client) if not a.startswith('_')]
+    raise RuntimeError('cliente Garmin sin transporte conocido; attrs=' + ', '.join(attrs[:40]))
