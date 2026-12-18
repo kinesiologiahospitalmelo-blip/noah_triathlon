@@ -298,32 +298,41 @@ def _connectapi(obj, path, payload):
 
 def _garth_post(client, path, payload):
     """POST a la API interna de Garmin Connect, tolerante a TODAS las versiones de
-    garminconnect (el atributo interno cambió entre versiones). Devuelve dict."""
-    # 1) client.garth (garth.Client) — versiones modernas
-    g = getattr(client, 'garth', None)
-    if g is not None:
-        return _connectapi(g, path, payload)
+    garminconnect/garth. El cliente Garmin solo expone connectapi (GET), así que
+    para POST hay que usar el garth.Client que SÍ tiene request()/post()."""
+    candidatos = []
 
-    # 2) El propio Garmin expone connectapi/post
-    if hasattr(client, 'connectapi') or hasattr(client, 'post'):
-        return _connectapi(client, path, payload)
-
-    # 3) modern_rest_client (garth rest) → URL absoluta
-    mrc = getattr(client, 'modern_rest_client', None)
-    if mrc is not None and hasattr(mrc, 'post'):
-        return _json(mrc.post(GARMIN_BASE + path, json=payload))
-
-    # 4) session de requests cruda (cookies/oauth ya cargadas)
-    sess = getattr(client, 'session', None)
-    if sess is not None and hasattr(sess, 'post'):
-        return _json(sess.post(GARMIN_BASE + path, json=payload))
-
-    # 5) módulo garth global (garminconnect lo configura en el login)
+    # 1) garth global — garminconnect lo autentica en login y tiene request/post
     try:
         import garth as _garth
-        return _json(_garth.connectapi(path, method='POST', json=payload))
+        gc = getattr(_garth, 'client', None)
+        if gc is not None:
+            candidatos.append(('garth.client', gc))
     except Exception:
         pass
 
-    attrs = [a for a in dir(client) if not a.startswith('_')]
-    raise RuntimeError('cliente Garmin sin transporte conocido; attrs=' + ', '.join(attrs[:40]))
+    # 2) client.garth (versiones que lo exponen como atributo)
+    g = getattr(client, 'garth', None)
+    if g is not None:
+        candidatos.append(('client.garth', g))
+
+    # 3) el propio Garmin (último recurso; su connectapi es GET)
+    candidatos.append(('client', client))
+
+    errores = []
+    for nombre, obj in candidatos:
+        try:
+            return _connectapi(obj, path, payload)
+        except Exception as e:
+            errores.append(f'{nombre}: {e}')
+
+    # 4) rest client / session crudos → URL absoluta
+    for attr in ('modern_rest_client', 'session'):
+        o = getattr(client, attr, None)
+        if o is not None and hasattr(o, 'post'):
+            try:
+                return _json(o.post(GARMIN_BASE + path, json=payload))
+            except Exception as e:
+                errores.append(f'{attr}: {e}')
+
+    raise RuntimeError('; '.join(errores[-3:]) or 'sin transporte')
