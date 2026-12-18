@@ -266,14 +266,34 @@ def _json(resp):
 
 
 def _connectapi(obj, path, payload):
-    """Intenta POST vía un cliente garth (atributo .garth o el Garmin directo)."""
-    # a) connectapi(path, method='POST', json=...) → dict o Response
+    """POST a Garmin Connect vía un cliente garth. En estas versiones connectapi()
+    es solo-GET (no acepta method=), así que para POST se usa request()/post()."""
+    errores = []
+    # a) request('POST', 'connectapi', path, api=True, json=...) → Response
+    if hasattr(obj, 'request'):
+        try:
+            return _json(obj.request('POST', 'connectapi', path, api=True, json=payload))
+        except Exception as e:
+            errores.append(f'request: {e}')
+    # b) post('connectapi', path, api=True, json=...) → Response
+    if hasattr(obj, 'post'):
+        try:
+            return _json(obj.post('connectapi', path, api=True, json=payload))
+        except Exception as e:
+            errores.append(f'post: {e}')
+    # c) connectapi con method (versiones que sí lo aceptan)
     try:
         return _json(obj.connectapi(path, method='POST', json=payload))
     except TypeError:
         pass
-    # b) post('connectapi', path, api=True, json=...) → Response
-    return _json(obj.post('connectapi', path, api=True, json=payload))
+    except Exception as e:
+        errores.append(f'connectapi+method: {e}')
+    # d) connectapi sin method (último recurso; puede quedar en GET)
+    try:
+        return _json(obj.connectapi(path, json=payload))
+    except Exception as e:
+        errores.append(f'connectapi: {e}')
+    raise RuntimeError('; '.join(errores) or 'sin transporte')
 
 
 def _garth_post(client, path, payload):
