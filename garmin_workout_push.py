@@ -302,7 +302,13 @@ def _garth_post(client, path, payload):
     para POST hay que usar el garth.Client que SÍ tiene request()/post()."""
     candidatos = []
 
-    # 1) garth global — garminconnect lo autentica en login y tiene request/post
+    # 1) garmin.client — transporte de las versiones nuevas (ApiTransportMixin):
+    #    tiene post()/request() reales. ESTE es el correcto en tu producción.
+    tc = getattr(client, 'client', None)
+    if tc is not None and (hasattr(tc, 'post') or hasattr(tc, 'request')):
+        candidatos.append(('client.client', tc))
+
+    # 2) garth global — garminconnect viejo lo autentica en login (request/post)
     try:
         import garth as _garth
         gc = getattr(_garth, 'client', None)
@@ -311,12 +317,12 @@ def _garth_post(client, path, payload):
     except Exception:
         pass
 
-    # 2) client.garth (versiones que lo exponen como atributo)
+    # 3) client.garth (versiones que lo exponen como atributo)
     g = getattr(client, 'garth', None)
     if g is not None:
         candidatos.append(('client.garth', g))
 
-    # 3) el propio Garmin (último recurso; su connectapi es GET)
+    # 4) el propio Garmin (último recurso; su connectapi es GET)
     candidatos.append(('client', client))
 
     errores = []
