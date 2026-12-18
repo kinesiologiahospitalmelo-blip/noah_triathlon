@@ -612,11 +612,37 @@ function WorkoutChart({ sesion, atletaId, mostrarGrafico = true, graphBleed = 0 
   )
 }
 
-function SesionCard({ sesion, expandida, onToggle, esHoy, atletaId }) {
+function SesionCard({ sesion, expandida, onToggle, esHoy, atletaId, prescId }) {
   const estado = getEstado(sesion)
   const e = ESTADO[estado]
   const s = SPORT[sesion?.sport||'running']
   const borderLeft = estado==='done'?NOAH_C.done:estado==='miss'?NOAH_C.miss:estado==='partial'?NOAH_C.partial:esHoy?s.color:NOAH_C.border2
+
+  // ── Enviar a Garmin — sube esta sesión prescripta al reloj del atleta ──
+  const [gEstado, setGEstado] = useState(null)   // null | 'load' | 'ok' | 'err'
+  const [gMsg, setGMsg] = useState('')
+  const puedeEnviarGarmin = prescId != null && sesion?.sesion_num != null && atletaId &&
+                            getDiaKey(sesion.fecha) >= hoyKey()
+  const enviarGarmin = async () => {
+    if (gEstado === 'load') return
+    setGEstado('load'); setGMsg('')
+    try {
+      const r = await authFetch(
+        `${API}/atletas/${atletaId}/prescripcion/${prescId}/sesion/${sesion.sesion_num}/push_garmin`,
+        { method: 'POST' }
+      )
+      const j = await r.json().catch(() => ({}))
+      if (r.ok && j?.data?.workoutId) {
+        setGEstado('ok')
+        setGMsg(j.data.agendado ? 'Enviado a tu Garmin y agendado ✓' : 'Enviado a tu Garmin ✓')
+      } else {
+        setGEstado('err')
+        setGMsg(j?.error || 'No se pudo enviar')
+      }
+    } catch (err) {
+      setGEstado('err'); setGMsg(String(err?.message || err))
+    }
+  }
   return (
     <div style={{ borderLeft:`3px solid ${borderLeft}` }}>
       <div onClick={onToggle} style={{ padding:'10px 0 10px 13px', cursor:'pointer', display:'flex', alignItems:'center', gap:12 }}>
@@ -643,6 +669,24 @@ function SesionCard({ sesion, expandida, onToggle, esHoy, atletaId }) {
       </div>
       {expandida && (
         <div style={{ borderTop:`1px solid ${NOAH_C.border}`, padding:'14px 0 14px 13px' }}>
+          {/* Enviar a Garmin — baja el entrenamiento al reloj del atleta */}
+          {puedeEnviarGarmin && (
+            <div style={{ marginBottom:14, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+              <button onClick={enviarGarmin} disabled={gEstado==='load'}
+                style={{ display:'inline-flex', alignItems:'center', gap:7, padding:'8px 14px',
+                  borderRadius:999, cursor:gEstado==='load'?'wait':'pointer',
+                  border:`1px solid ${s.color}`, background:gEstado==='ok'?s.color:'transparent',
+                  color:gEstado==='ok'?'#fff':s.color, fontSize:12, fontWeight:700,
+                  opacity:gEstado==='load'?0.7:1 }}>
+                <Send size={13}/>
+                {gEstado==='load' ? 'Enviando…' : gEstado==='ok' ? 'Enviado' : 'Enviar a Garmin'}
+              </button>
+              {gMsg && (
+                <span style={{ fontSize:11.5, fontWeight:600,
+                  color:gEstado==='err'?NOAH_C.danger:NOAH_C.success }}>{gMsg}</span>
+              )}
+            </div>
+          )}
           <WorkoutChart sesion={sesion} atletaId={atletaId} mostrarGrafico={false} />
           {/* Actividad realizada si la sesión ya pasó */}
           {getDiaKey(sesion.fecha) <= hoyKey() && atletaId && (
@@ -723,6 +767,7 @@ function SemanaCompleta({ presc, atletaId, sesionExpandida, setSesionExpandida }
               {sesDia.map((s,i) => (
                 <SesionCard key={i} sesion={s} esHoy={esHoy}
                   atletaId={atletaId}
+                  prescId={presc?.prescripcion?.id}
                   expandida={sesionExpandida===`${fk}-${i}`}
                   onToggle={() => setSesionExpandida(sesionExpandida===`${fk}-${i}`?null:`${fk}-${i}`)}
                 />
